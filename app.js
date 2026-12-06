@@ -15,6 +15,9 @@
   var enCours = false;
   var vue = 'aujourdhui';
   var decisionOuverte = null;
+  var empreinte = '';
+  var dernierAffichage = 0;
+  var VEILLE = 20000;
 
   var RUBRIQUES = [
     ['aujourdhui', 'Aujourd\'hui'], ['taches', 'Tâches'], ['decider', 'À décider'],
@@ -141,10 +144,19 @@
 
   // ---------- Chargement ----------
 
-  function charger() {
+  // Résume l'état du dépôt en une ligne : la tête de chaque branche et chaque fusion ouverte.
+  // Si cette ligne n'a pas changé, rien n'a bougé sur GitHub.
+  function empreinteDe(branches, fusions) {
+    return (branches || []).map(function (b) { return b.name + ':' + (b.commit ? b.commit.sha : ''); }).sort().join('|') +
+      '#' + (fusions || []).map(function (p) { return p.number + ':' + p.updated_at; }).sort().join('|');
+  }
+
+  // silencieux : l'écran reste tel quel pendant la lecture, puis les éléments se déplacent.
+  function charger(silencieux) {
     if (!reglages.jeton) { donnees = null; erreur = ''; afficher(); return Promise.resolve(); }
     if (enCours) return Promise.resolve();
-    enCours = true; erreur = ''; afficher();
+    enCours = true;
+    if (!silencieux) { erreur = ''; afficher(); }
 
     var d = { taches: [], decisions: [], sessions: [], fusions: [], passations: [], lecons: [], derniere: null, a: Date.now() };
     var decisions = {}, passations = {}, contenus = {};
@@ -188,6 +200,7 @@
     ]).then(function (r) {
       if (r[0] === null) throw new Error('Dépôt introuvable. Vérifie son nom et les droits du jeton dans les réglages.');
       var branches = r[0].map(function (b) { return b.name; });
+      d.empreinte = empreinteDe(r[0], r[2]);
       d.taches = P.lireTaches(r[1] || '');
       d.fusions = (r[2] || []).map(function (p) {
         return { numero: p.number, titre: p.title, branche: p.head ? p.head.ref : '', url: p.html_url, date: p.updated_at, brouillon: !!p.draft };
@@ -206,15 +219,47 @@
       if (!d.passations.length) return null;
       return fichier(d.passations[0].chemin, d.passations[0].branche).then(function (md) { d.derniere = md; });
     }).then(function () {
-      donnees = d;
+      donnees = d; empreinte = d.empreinte; erreur = '';
     }).catch(function (e) {
-      erreur = (e && e.message) || 'Le chargement a échoué.';
+      // En veille, une panne passagère ne remplace pas l'écran par une erreur.
+      if (!silencieux || !donnees) erreur = (e && e.message) || 'Le chargement a échoué.';
     }).then(function () {
-      enCours = false; afficher();
+      enCours = false;
+      if (silencieux) afficherAnime(); else afficher();
     });
   }
 
+  // Veille : deux appels légers pour savoir si quelque chose a bougé. Le chargement complet ne part que si oui.
+  function saisieEnCours() {
+    var e = document.activeElement;
+    return !!e && (e.tagName === 'INPUT' || e.tagName === 'TEXTAREA');
+  }
+
+  function veiller() {
+    if (!reglages.jeton || enCours || !donnees || vue === 'reglages' || document.visibilityState !== 'visible') return;
+    Promise.all([
+      appel(racineApi() + '/branches?per_page=100', false),
+      appel(racineApi() + '/pulls?state=open&per_page=50', false)
+    ]).then(function (r) {
+      if (r[0] === null) return;
+      if (empreinteDe(r[0], r[1]) !== empreinte) { charger(true); return; }
+      donnees.a = Date.now();
+      if (Date.now() - dernierAffichage > 60000 && !saisieEnCours()) afficher(); else horodater();
+    }).catch(function () { /* on réessaiera au prochain tour */ });
+  }
+
   // ---------- Morceaux d'affichage ----------
+
+  // Donne à un élément un nom stable, pour que le navigateur le fasse glisser vers sa nouvelle place.
+  var nomsUtilises = {};
+  function glisse(prefixe, texte) {
+    var n = 5381, i;
+    for (i = 0; i < texte.length; i++) n = ((n * 33) ^ texte.charCodeAt(i)) >>> 0;
+    var nom = prefixe + '-' + n.toString(36);
+    if (nomsUtilises[nom]) return null;
+    nomsUtilises[nom] = true;
+    return 'view-transition-name: ' + nom;
+  }
 
   function recente(s) { var t = Date.parse(s.date); return !isNaN(t) && Date.now() - t < RECENT; }
   function enAttente() { return donnees.decisions.filter(function (x) { return !x.repondue; }); }
@@ -228,7 +273,7 @@
 
   function ligneSession(s) {
     var f = fusionDe(s.branche);
-    return h('div', { classe: 'ligne' },
+    return h('div', { classe: 'ligne', style: glisse('s', s.branche) },
       pastilleSession(s),
       h('div', { classe: 'corps' },
         h('div', { classe: 'nom' }, s.branche),
@@ -238,7 +283,7 @@
   }
 
   function ligneDecision(dec) {
-    return h('div', { classe: 'ligne' + (dec.repondue ? '' : ' alerte') },
+    return h('div', { classe: 'ligne' + (dec.repondue ? '' : ' alerte'), style: glisse('d', dec.chemin) },
       h('div', { classe: 'corps' },
         h('div', { classe: 'nom' }, dec.titre),
         h('div', { classe: 'detail' }, [dec.options.length + ' options', dec.demandePar, dec.date].filter(Boolean).join(' · '))),
@@ -247,7 +292,7 @@
   }
 
   function ligneFusion(f) {
-    return h('div', { classe: 'ligne' },
+    return h('div', { classe: 'ligne', style: glisse('f', String(f.numero)) },
       h('span', { classe: 'pastille ' + (f.brouillon ? '' : 'vert') }, f.brouillon ? 'Brouillon' : 'À relire'),
       h('div', { classe: 'corps' },
         h('div', { classe: 'nom' }, 'N° ' + f.numero + ' · ' + f.titre),
@@ -262,7 +307,7 @@
       return h('div', { classe: 'colonne' },
         h('h3', {}, e[1] + ' · ' + liste.length),
         liste.length ? liste.map(function (t) {
-          return h('div', { classe: 'tache' }, t.tache, t.qui ? h('div', { classe: 'qui' }, t.qui) : null);
+          return h('div', { classe: 'tache', style: glisse('t', t.tache) }, t.tache, t.qui ? h('div', { classe: 'qui' }, t.qui) : null);
         }) : h('p', { classe: 'vide' }, 'Rien'));
     }));
   }
@@ -398,6 +443,7 @@
           h('li', {}, 'Elle lit le dépôt sur GitHub et n\'y écrit jamais.'),
           h('li', {}, 'Le jeton n\'est envoyé qu\'à api.github.com.'),
           h('li', {}, 'L\'état d\'une session arrive à chaque fin de tour, pas en direct.'),
+          h('li', {}, 'Elle vérifie GitHub toutes les 20 secondes tant que la page est visible, et se met à jour seule quand quelque chose a bougé.'),
           h('li', {}, 'La branche principale fait foi : une branche n\'ajoute que les fichiers qui n\'y sont pas encore.')))
     ];
   }
@@ -428,7 +474,20 @@
     c.focus(); window.scrollTo(0, 0);
   }
 
+  function horodater() {
+    document.getElementById('horodatage').textContent = enCours && !donnees ? 'Chargement…' : (donnees ? 'Vérifié ' + P.ilYA(new Date(donnees.a).toISOString()) : '');
+  }
+
+  // Redessine en laissant le navigateur animer le passage de l'ancien écran au nouveau.
+  function afficherAnime() {
+    var calme = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    if (document.startViewTransition && !calme && !saisieEnCours()) document.startViewTransition(afficher);
+    else afficher();
+  }
+
   function afficher() {
+    nomsUtilises = {};
+    dernierAffichage = Date.now();
     var menu = document.getElementById('menu-liens');
     menu.textContent = '';
     RUBRIQUES.forEach(function (r) {
@@ -442,13 +501,13 @@
     c.textContent = '';
     if (erreur) c.appendChild(h('div', { classe: 'erreur', role: 'alert' }, erreur));
     ajouter(c, contenuVue());
-    document.getElementById('horodatage').textContent = enCours ? 'Chargement…' : (donnees ? 'Lu ' + P.ilYA(new Date(donnees.a).toISOString()) : '');
+    horodater();
   }
 
   document.getElementById('actualiser').addEventListener('click', function () { charger(); });
-  setInterval(function () {
-    if (document.visibilityState === 'visible' && reglages.jeton && vue !== 'reglages') charger();
-  }, 120000);
+  setInterval(veiller, VEILLE);
+  document.addEventListener('visibilitychange', veiller);
+  window.addEventListener('focus', veiller);
 
   appliquerTheme();
   afficher();
