@@ -1,11 +1,12 @@
 :root {
-  --fond: #F4F5F7; --carte: #FFFFFF; --trait: #E3E5EA; --trait-fort: #C9CDD6;
+  --fond: #E6E9EF; --carte: #FFFFFF; --trait: #C5CBD6; --trait-fort: #A3ABBA;
   --texte: #15171C; --texte-2: #4B5160; --lien: #2457D6;
   --bleu-fond: #E6EEFF; --bleu-texte: #1E40AF;
   --ambre-fond: #FEF3C7; --ambre-clair: #FFFBEB; --ambre-trait: #F3D38A; --ambre-texte: #92400E;
   --vert-fond: #DCFCE7; --vert-texte: #166534;
   --rouge-fond: #FEE4E2; --rouge-texte: #B42318;
-  --plein-fond: #15171C; --plein-texte: #FFFFFF; --plein-survol: #2B2F38; --champ-trait: #8A90A0;
+  --plein-fond: #15171C; --plein-texte: #FFFFFF; --plein-survol: #2B2F38; --champ-trait: #7A8192;
+  --creux: #DDE1E8; --ombre: 0 1px 2px rgba(16, 24, 40, 0.10), 0 1px 3px rgba(16, 24, 40, 0.06);
   color-scheme: light;
 }
 :root[data-theme="sombre"] {
@@ -16,6 +17,7 @@
   --vert-fond: #12301F; --vert-texte: #7EE2A8;
   --rouge-fond: #3A1512; --rouge-texte: #FF9C92;
   --plein-fond: #E8EAF0; --plein-texte: #15171C; --plein-survol: #C9CDD6; --champ-trait: #5A6272;
+  --creux: #0F1115; --ombre: none;
   color-scheme: dark;
 }
 * { box-sizing: border-box; }
@@ -41,12 +43,12 @@ button, input { font: inherit; }
 .sous-titre { color: var(--texte-2); margin-top: 4px; }
 .discret { color: var(--texte-2); font-size: 13px; }
 .rangee { display: flex; flex-wrap: wrap; gap: 16px; }
-.carte { background: var(--carte); border: 1px solid var(--trait); border-radius: 12px; padding: 20px; display: flex; flex-direction: column; gap: 12px; min-width: 0; }
+.carte { box-shadow: var(--ombre); background: var(--carte); border: 1px solid var(--trait); border-radius: 12px; padding: 20px; display: flex; flex-direction: column; gap: 12px; min-width: 0; }
 .carte h2 { font-size: 17px; font-weight: 600; }
 .carte h3 { font-size: 15px; font-weight: 600; }
 .large { flex: 2 1 480px; } .moyen { flex: 1 1 340px; } .etroit { flex: 1 1 220px; }
 
-.compteur { flex: 1 1 180px; background: var(--carte); border: 1px solid var(--trait); border-radius: 12px; padding: 16px 20px; }
+.compteur { box-shadow: var(--ombre); flex: 1 1 180px; background: var(--carte); border: 1px solid var(--trait); border-radius: 12px; padding: 16px 20px; }
 .compteur .valeur { font-family: 'Space Grotesk', sans-serif; font-size: 32px; font-weight: 600; }
 .compteur .nom { color: var(--texte-2); font-size: 14px; }
 .compteur.alerte { background: var(--ambre-clair); border-color: var(--ambre-trait); }
@@ -72,13 +74,13 @@ button, input { font: inherit; }
 .lien-bouton { min-height: 44px; display: inline-flex; align-items: center; font-weight: 600; font-size: 14px; padding: 0 4px; background: none; border: 0; color: var(--lien); cursor: pointer; }
 
 .tableau { display: flex; flex-wrap: wrap; gap: 12px; }
-.colonne { flex: 1 1 200px; min-width: 0; background: var(--fond); border-radius: 10px; padding: 12px; display: flex; flex-direction: column; gap: 8px; }
+.colonne { flex: 1 1 200px; min-width: 0; background: var(--creux); border: 1px solid var(--trait); border-radius: 10px; padding: 12px; display: flex; flex-direction: column; gap: 8px; }
 .colonne h3 { font-size: 14px; color: var(--texte-2); }
-.tache { background: var(--carte); border: 1px solid var(--trait); border-radius: 8px; padding: 10px 12px; font-size: 14px; line-height: 20px; overflow-wrap: anywhere; }
+.tache { box-shadow: var(--ombre); background: var(--carte); border: 1px solid var(--trait); border-radius: 8px; padding: 10px 12px; font-size: 14px; line-height: 20px; overflow-wrap: anywhere; }
 .tache .qui { color: var(--texte-2); font-size: 13px; }
 
 .options { display: flex; flex-wrap: wrap; gap: 16px; }
-.option { flex: 1 1 240px; min-width: 0; background: var(--carte); border: 1px solid var(--trait); border-radius: 12px; padding: 20px; display: flex; flex-direction: column; gap: 10px; }
+.option { box-shadow: var(--ombre); flex: 1 1 240px; min-width: 0; background: var(--carte); border: 1px solid var(--trait); border-radius: 12px; padding: 20px; display: flex; flex-direction: column; gap: 10px; }
 .option.conseillee { border: 2px solid var(--lien); }
 .option h3 { font-size: 18px; line-height: 24px; }
 .option .pour { color: var(--vert-texte); font-weight: 600; font-size: 14px; }
