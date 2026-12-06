@@ -1,6 +1,6 @@
 :root {
   --fond: #E6E9EF; --carte: #FFFFFF; --trait: #C5CBD6; --trait-fort: #A3ABBA;
-  --texte: #15171C; --texte-2: #4B5160; --lien: #2457D6;
+  --texte: #15171C; --texte-2: #343A46; --lien: #1F4FCF;
   --bleu-fond: #E6EEFF; --bleu-texte: #1E40AF;
   --ambre-fond: #FEF3C7; --ambre-clair: #FFFBEB; --ambre-trait: #F3D38A; --ambre-texte: #92400E;
   --vert-fond: #DCFCE7; --vert-texte: #166534;
@@ -92,6 +92,7 @@ button, input { font: inherit; }
 .texte ul { margin-bottom: 8px; color: var(--texte-2); }
 .champ { display: flex; flex-direction: column; gap: 6px; }
 .champ label { font-weight: 600; font-size: 14px; }
+.champ input[type="range"] { padding: 0; border: 0; background: none; accent-color: var(--lien); max-width: 420px; }
 .champ input { min-height: 44px; border-radius: 8px; border: 1px solid var(--champ-trait); padding: 0 12px; width: 100%; color: var(--texte); background: var(--carte); }
 .erreur { background: var(--rouge-fond); color: var(--rouge-texte); border-radius: 10px; padding: 12px 14px; font-weight: 600; }
 .vide { color: var(--texte-2); font-size: 14px; }

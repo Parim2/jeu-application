@@ -32,7 +32,11 @@
     var v = {};
     try { v = JSON.parse(localStorage.getItem(CLE) || '{}') || {}; } catch (e) { v = {}; }
     var theme = ['auto', 'clair', 'sombre'].indexOf(v.theme) >= 0 ? v.theme : 'auto';
-    return { proprietaire: v.proprietaire || 'Parim2', depot: v.depot || 'jeu-conception-pilotage', jeton: v.jeton || '', theme: theme };
+    var niveau = function (x, defaut) { x = Number(x); return isFinite(x) && x >= 0 && x <= 100 ? x : defaut; };
+    return {
+      proprietaire: v.proprietaire || 'Parim2', depot: v.depot || 'jeu-conception-pilotage', jeton: v.jeton || '', theme: theme,
+      lumClair: niveau(v.lumClair === undefined ? NaN : v.lumClair, 50), lumSombre: niveau(v.lumSombre === undefined ? NaN : v.lumSombre, 30)
+    };
   }
 
   function enregistrerReglages() {
@@ -43,10 +47,34 @@
 
   var prefereSombre = window.matchMedia ? window.matchMedia('(prefers-color-scheme: dark)') : null;
 
+  function themeActif() {
+    if (reglages.theme !== 'auto') return reglages.theme;
+    return prefereSombre && prefereSombre.matches ? 'sombre' : 'clair';
+  }
+
+  // Les surfaces sont calculées à partir d'un seul niveau de luminosité, réglable.
+  // L'écart entre le fond, les creux et les cartes reste constant : le contraste ne dépend pas du niveau.
   function appliquerTheme() {
-    var t = reglages.theme;
-    if (t === 'auto') t = prefereSombre && prefereSombre.matches ? 'sombre' : 'clair';
-    document.documentElement.setAttribute('data-theme', t);
+    var racine = document.documentElement;
+    var t = themeActif();
+    var gris = function (l, sat) { return 'hsl(222 ' + sat + '% ' + Math.max(0, Math.min(100, l)).toFixed(1) + '%)'; };
+    var c;
+    racine.setAttribute('data-theme', t);
+    if (t === 'sombre') {
+      c = 6 + reglages.lumSombre * 0.16;
+      racine.style.setProperty('--carte', gris(c, 16));
+      racine.style.setProperty('--fond', gris(c - 5, 18));
+      racine.style.setProperty('--creux', gris(c - 5, 18));
+      racine.style.setProperty('--trait', gris(c + 9, 14));
+      racine.style.setProperty('--trait-fort', gris(c + 17, 12));
+    } else {
+      c = 78 + reglages.lumClair * 0.22;
+      racine.style.setProperty('--carte', gris(c, 18));
+      racine.style.setProperty('--fond', gris(c - 14, 16));
+      racine.style.setProperty('--creux', gris(c - 9, 16));
+      racine.style.setProperty('--trait', gris(c - 28, 12));
+      racine.style.setProperty('--trait-fort', gris(c - 40, 10));
+    }
   }
 
   if (prefereSombre && prefereSombre.addEventListener) prefereSombre.addEventListener('change', appliquerTheme);
@@ -61,6 +89,7 @@
       if (v === null || v === undefined || v === false) return;
       if (cle === 'classe') e.className = v;
       else if (cle === 'clic') e.addEventListener('click', v);
+      else if (cle.indexOf('sur:') === 0) e.addEventListener(cle.slice(4), v);
       else e.setAttribute(cle, v === true ? '' : v);
     });
     for (var i = 2; i < arguments.length; i++) ajouter(e, arguments[i]);
@@ -340,7 +369,7 @@
         champ('r-jeton', 'Jeton de lecture', reglages.jeton, 'password', 'Un jeton « fine-grained », limité à ce seul dépôt, avec les droits Contents et Pull requests en lecture seule.'),
         h('div', { classe: 'rangee' },
           h('button', { classe: 'bouton plein', type: 'button', clic: function () {
-            reglages = { proprietaire: lire('r-proprietaire'), depot: lire('r-depot'), jeton: lire('r-jeton'), theme: reglages.theme };
+            reglages.proprietaire = lire('r-proprietaire'); reglages.depot = lire('r-depot'); reglages.jeton = lire('r-jeton');
             var garde = enregistrerReglages();
             vue = 'aujourdhui';
             charger().then(function () { if (!garde) { erreur = 'Ce navigateur refuse de garder les réglages : il faudra les ressaisir à la prochaine ouverture.'; afficher(); } });
@@ -355,7 +384,14 @@
             reglages.theme = t[0]; enregistrerReglages(); appliquerTheme(); afficher();
           } }, t[1]);
         })),
-        h('p', { classe: 'discret' }, 'Le choix est gardé dans ce navigateur.')),
+        [['lumClair', 'Luminosité du thème clair'], ['lumSombre', 'Luminosité du thème sombre']].map(function (r) {
+          return h('div', { classe: 'champ' },
+            h('label', { for: 'r-' + r[0] }, r[1]),
+            h('input', { id: 'r-' + r[0], type: 'range', min: '0', max: '100', step: '1', value: String(reglages[r[0]]),
+              'sur:input': function (ev) { reglages[r[0]] = Number(ev.target.value); appliquerTheme(); },
+              'sur:change': function () { enregistrerReglages(); } }));
+        }),
+        h('p', { classe: 'discret' }, 'À gauche, plus doux et plus gris. À droite, plus lumineux. Les choix sont gardés dans ce navigateur.')),
       h('section', { classe: 'carte' },
         h('h2', {}, 'Ce que fait cette version'),
         h('ul', {},
