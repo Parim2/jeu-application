@@ -5,6 +5,15 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="robots" content="noindex">
 <title>Atelier : pilotage du jeu</title>
+<script>
+// Applique le thème avant l'affichage, pour éviter un éclair clair en mode sombre.
+(function () {
+  var t = 'auto';
+  try { t = (JSON.parse(localStorage.getItem('atelier.reglages') || '{}') || {}).theme || 'auto'; } catch (e) {}
+  if (t === 'auto') t = window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches ? 'sombre' : 'clair';
+  document.documentElement.setAttribute('data-theme', t);
+})();
+</script>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=Space+Grotesk:wght@500;600&display=swap">
 <link rel="stylesheet" href="style.css">

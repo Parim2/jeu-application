@@ -5,6 +5,18 @@
   --ambre-fond: #FEF3C7; --ambre-clair: #FFFBEB; --ambre-trait: #F3D38A; --ambre-texte: #92400E;
   --vert-fond: #DCFCE7; --vert-texte: #166534;
   --rouge-fond: #FEE4E2; --rouge-texte: #B42318;
+  --plein-fond: #15171C; --plein-texte: #FFFFFF; --plein-survol: #2B2F38; --champ-trait: #8A90A0;
+  color-scheme: light;
+}
+:root[data-theme="sombre"] {
+  --fond: #0F1115; --carte: #171A21; --trait: #2A2F3A; --trait-fort: #3A4150;
+  --texte: #E8EAF0; --texte-2: #A7AEBD; --lien: #7AA2FF;
+  --bleu-fond: #1B2A4D; --bleu-texte: #A9C4FF;
+  --ambre-fond: #3D2E0A; --ambre-clair: #2A2210; --ambre-trait: #6B531A; --ambre-texte: #F5C86A;
+  --vert-fond: #12301F; --vert-texte: #7EE2A8;
+  --rouge-fond: #3A1512; --rouge-texte: #FF9C92;
+  --plein-fond: #E8EAF0; --plein-texte: #15171C; --plein-survol: #C9CDD6; --champ-trait: #5A6272;
+  color-scheme: dark;
 }
 * { box-sizing: border-box; }
 body { margin: 0; font-family: Inter, system-ui, sans-serif; color: var(--texte); background: var(--fond); font-size: 15px; line-height: 1.5; }
@@ -54,8 +66,9 @@ button, input { font: inherit; }
 
 .bouton { min-height: 44px; padding: 0 16px; border-radius: 8px; border: 1px solid var(--trait-fort); background: var(--carte); color: var(--texte); font-weight: 600; font-size: 14px; cursor: pointer; display: inline-flex; align-items: center; justify-content: center; }
 .bouton:hover { background: var(--fond); text-decoration: none; }
-.bouton.plein { background: var(--texte); border-color: var(--texte); color: #FFFFFF; }
-.bouton.plein:hover { background: #2B2F38; }
+.bouton.plein { background: var(--plein-fond); border-color: var(--plein-fond); color: var(--plein-texte); }
+.bouton.plein:hover { background: var(--plein-survol); }
+.bouton[aria-pressed="true"] { border: 2px solid var(--lien); color: var(--lien); }
 .lien-bouton { min-height: 44px; display: inline-flex; align-items: center; font-weight: 600; font-size: 14px; padding: 0 4px; background: none; border: 0; color: var(--lien); cursor: pointer; }
 
 .tableau { display: flex; flex-wrap: wrap; gap: 12px; }
@@ -77,7 +90,7 @@ button, input { font: inherit; }
 .texte ul { margin-bottom: 8px; color: var(--texte-2); }
 .champ { display: flex; flex-direction: column; gap: 6px; }
 .champ label { font-weight: 600; font-size: 14px; }
-.champ input { min-height: 44px; border-radius: 8px; border: 1px solid #8A90A0; padding: 0 12px; width: 100%; color: var(--texte); background: var(--carte); }
+.champ input { min-height: 44px; border-radius: 8px; border: 1px solid var(--champ-trait); padding: 0 12px; width: 100%; color: var(--texte); background: var(--carte); }
 .erreur { background: var(--rouge-fond); color: var(--rouge-texte); border-radius: 10px; padding: 12px 14px; font-weight: 600; }
 .vide { color: var(--texte-2); font-size: 14px; }
 
