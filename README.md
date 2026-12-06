@@ -2,14 +2,32 @@
 
 Une page web qui affiche l'état du projet : les tâches, les questions en attente, les sessions de Claude, les fusions à relire, les notes de passation.
 
-Ce dépôt ne contient que le code de l'application. Les données du projet restent dans le dépôt privé `jeu-conception-pilotage`, que l'application lit avec un jeton de lecture.
+Ce dépôt ne contient que le code de l'application. Les données du projet restent dans le dépôt privé `jeu-conception-pilotage`, que l'application lit et écrit avec un jeton.
 
-## Première version : lecture seule
+## Ce qu'elle fait
 
-- Elle lit GitHub et n'y écrit jamais.
-- Le jeton est gardé dans le navigateur de chaque appareil, et n'est envoyé qu'à `api.github.com`.
+- Elle lit GitHub : tâches, questions, sessions, fusions, passations, leçons, idées.
+- Avec un jeton d'écriture, elle écrit aussi :
+  - la réponse à une question (une option, une note, ou « garder en réflexion »), dans le fichier de la question, sur la branche où il se trouve ;
+  - une idée, à la fin de `pilotage/idees.md`, sur la branche principale ;
+  - l'état d'une tâche, dans `pilotage/taches.md`, sur la branche principale ;
+  - l'acceptation d'une fusion, après une confirmation à chaque fois, avec la suppression de la branche si la case reste cochée.
+- Elle n'écrase jamais un fichier changé entre-temps : elle envoie à GitHub l'empreinte de la version lue, et GitHub refuse si le fichier a bougé.
+- Les jetons sont gardés dans le navigateur de chaque appareil, et ne sont envoyés qu'à `api.github.com`.
 - L'état d'une session arrive à chaque fin de tour, pas en direct.
 - La branche principale fait foi : une branche n'ajoute que les fichiers qui n'y sont pas encore.
+
+## Créer le jeton d'écriture
+
+À faire par Lucas, une fois. Le même jeton peut servir sur chaque appareil.
+
+1. Sur GitHub : photo du profil, Settings, Developer settings, Personal access tokens, Fine-grained tokens, Generate new token.
+2. Resource owner : `Parim2`. Repository access : Only select repositories, puis `jeu-conception-pilotage` seulement.
+3. Permissions, Repository permissions : Contents en Read and write, Pull requests en Read and write. Metadata en lecture s'ajoute tout seul.
+4. Generate token, puis copie-le.
+5. Dans l'application, Réglages, champ « Jeton d'écriture », puis « Enregistrer et charger ». Le jeton de lecture devient facultatif : celui-ci sait lire aussi.
+
+Quiconque obtient ce jeton peut modifier le dépôt de pilotage. Sur un appareil prêté ou perdu : « Oublier les jetons », ou supprime le jeton sur GitHub.
 
 ## Les fichiers
 
@@ -18,7 +36,11 @@ Ce dépôt ne contient que le code de l'application. Les données du projet rest
 | `index.html` | La page |
 | `style.css` | L'apparence |
 | `lib.js` | La lecture des fichiers du dépôt (tâches, questions). Sans page ni réseau, donc facile à tester |
-| `app.js` | Les appels à GitHub et l'affichage |
+| `app.js` | Les appels à GitHub, l'écriture et l'affichage |
+| `tests/test-lib.js` | Les essais de `lib.js`, avec Node : `node tests/test-lib.js` |
+| `tests/test-page.js` | Les essais de la page entière dans Chromium piloté par Playwright, face à un faux GitHub : `node tests/test-page.js` |
+
+Les essais n'utilisent que des données inventées : ce dépôt est public.
 
 Aucune installation, aucune étape de construction : GitHub Pages sert les fichiers tels quels.
 
@@ -32,21 +54,19 @@ Aucune installation, aucune étape de construction : GitHub Pages sert les fichi
 | Les demandes de fusion ouvertes | Fusions |
 | `pilotage/passations/*.md` (toutes les branches) | Passations |
 | `pilotage/lecons/*.md` (branche principale) | Leçons |
+| `pilotage/idees.md` (branche principale) | Idées |
 
 ## La suite prévue
 
-1. Lecture seule. C'est cette version.
-2. Modules déplaçables et dispositions enregistrées.
-3. Écrire : répondre à une question, noter une idée, modifier une tâche.
-4. Lancer des sessions depuis l'application.
-5. Piloter aussi les sessions du PC.
+Le détail est dans `CAHIER-DES-CHARGES.md` : lancer une session par tâche, la reprise après une fusion, les modules et les dispositions, les sessions du PC.
 
 ## Ce qui a été vérifié
 
-- Les fonctions de lecture, sur le vrai fichier des tâches et sur une question d'exemple.
-- La page entière dans un navigateur simulé, face à un faux GitHub : toutes les rubriques s'affichent sans erreur.
+- La lecture, par Lucas dans son navigateur, sur le vrai dépôt.
+- L'écriture, dans Chromium face à un faux GitHub : répondre, garder en réflexion, noter une idée, changer un état, accepter une fusion, et les refus quand un fichier ou une branche a changé entre-temps. Aussi sur un écran de téléphone simulé et en thème sombre.
+- Les fonctions d'écriture de `lib.js`, sur le modèle de question et le fichier des tâches du vrai dépôt.
 
 ## Ce qui n'a pas été vérifié
 
-- L'affichage dans un vrai navigateur et sur un téléphone.
-- Les appels au vrai GitHub avec un vrai jeton.
+- L'écriture avec le vrai GitHub et un vrai jeton.
+- L'affichage sur un vrai téléphone.
