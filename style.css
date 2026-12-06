@@ -106,3 +106,8 @@ button, input { font: inherit; }
   .contenu { padding: 20px 16px 40px; }
   .titre { font-size: 26px; line-height: 32px; }
 }
+
+/* Les éléments glissent vers leur nouvelle place quand la page se met à jour seule. */
+::view-transition-group(*) { animation-duration: 420ms; animation-timing-function: cubic-bezier(0.2, 0.8, 0.2, 1); }
+::view-transition-old(root), ::view-transition-new(root) { animation-duration: 200ms; }
+@media (prefers-reduced-motion: reduce) { ::view-transition-group(*), ::view-transition-old(*), ::view-transition-new(*) { animation: none !important; } }
