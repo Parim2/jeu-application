@@ -1,0 +1,27 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<title>Atelier : pilotage du jeu</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=Space+Grotesk:wght@500;600&display=swap">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<div class="page">
+  <nav class="menu" aria-label="Rubriques">
+    <div class="marque">Atelier</div>
+    <div id="menu-liens" class="menu-liens"></div>
+    <div class="menu-pied">
+      <button id="actualiser" class="bouton plein" type="button">Actualiser</button>
+      <p id="horodatage" class="discret" aria-live="polite"></p>
+    </div>
+  </nav>
+  <main id="contenu" class="contenu" tabindex="-1"></main>
+</div>
+<script src="lib.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
