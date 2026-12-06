@@ -31,14 +31,27 @@
   function lireReglages() {
     var v = {};
     try { v = JSON.parse(localStorage.getItem(CLE) || '{}') || {}; } catch (e) { v = {}; }
-    return { proprietaire: v.proprietaire || 'Parim2', depot: v.depot || 'jeu-conception-pilotage', jeton: v.jeton || '' };
+    var theme = ['auto', 'clair', 'sombre'].indexOf(v.theme) >= 0 ? v.theme : 'auto';
+    return { proprietaire: v.proprietaire || 'Parim2', depot: v.depot || 'jeu-conception-pilotage', jeton: v.jeton || '', theme: theme };
   }
 
   function enregistrerReglages() {
     try { localStorage.setItem(CLE, JSON.stringify(reglages)); return true; } catch (e) { return false; }
   }
 
-  // ---------- Petite fabrique d'éléments : tout texte passe par textContent ----------
+  // ---------- Thème clair ou sombre ----------
+
+  var prefereSombre = window.matchMedia ? window.matchMedia('(prefers-color-scheme: dark)') : null;
+
+  function appliquerTheme() {
+    var t = reglages.theme;
+    if (t === 'auto') t = prefereSombre && prefereSombre.matches ? 'sombre' : 'clair';
+    document.documentElement.setAttribute('data-theme', t);
+  }
+
+  if (prefereSombre && prefereSombre.addEventListener) prefereSombre.addEventListener('change', appliquerTheme);
+
+    // ---------- Petite fabrique d'éléments : tout texte passe par textContent ----------
 
   function h(balise, attributs) {
     var e = document.createElement(balise);
@@ -327,7 +340,7 @@
         champ('r-jeton', 'Jeton de lecture', reglages.jeton, 'password', 'Un jeton « fine-grained », limité à ce seul dépôt, avec les droits Contents et Pull requests en lecture seule.'),
         h('div', { classe: 'rangee' },
           h('button', { classe: 'bouton plein', type: 'button', clic: function () {
-            reglages = { proprietaire: lire('r-proprietaire'), depot: lire('r-depot'), jeton: lire('r-jeton') };
+            reglages = { proprietaire: lire('r-proprietaire'), depot: lire('r-depot'), jeton: lire('r-jeton'), theme: reglages.theme };
             var garde = enregistrerReglages();
             vue = 'aujourdhui';
             charger().then(function () { if (!garde) { erreur = 'Ce navigateur refuse de garder les réglages : il faudra les ressaisir à la prochaine ouverture.'; afficher(); } });
@@ -335,6 +348,14 @@
           h('button', { classe: 'bouton', type: 'button', clic: function () {
             reglages.jeton = ''; enregistrerReglages(); donnees = null; afficher();
           } }, 'Oublier le jeton'))),
+      h('section', { classe: 'carte' },
+        h('h2', {}, 'Apparence'),
+        h('div', { classe: 'rangee', role: 'group', 'aria-label': 'Thème' }, [['auto', 'Comme l\'appareil'], ['clair', 'Clair'], ['sombre', 'Sombre']].map(function (t) {
+          return h('button', { classe: 'bouton', type: 'button', 'aria-pressed': reglages.theme === t[0] ? 'true' : 'false', clic: function () {
+            reglages.theme = t[0]; enregistrerReglages(); appliquerTheme(); afficher();
+          } }, t[1]);
+        })),
+        h('p', { classe: 'discret' }, 'Le choix est gardé dans ce navigateur.')),
       h('section', { classe: 'carte' },
         h('h2', {}, 'Ce que fait cette version'),
         h('ul', {},
@@ -393,6 +414,7 @@
     if (document.visibilityState === 'visible' && reglages.jeton && vue !== 'reglages') charger();
   }, 120000);
 
+  appliquerTheme();
   afficher();
   charger();
 })();
