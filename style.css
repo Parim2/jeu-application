@@ -26,7 +26,8 @@ h1, h2, h3, p, ul { margin: 0; }
 ul { padding-left: 18px; }
 a { color: var(--lien); text-decoration: none; }
 a:hover { text-decoration: underline; }
-button, input { font: inherit; }
+button, input, textarea, select { font: inherit; }
+button:disabled, input:disabled, textarea:disabled, select:disabled { opacity: 0.6; cursor: default; }
 :focus-visible { outline: 3px solid var(--lien); outline-offset: 2px; }
 
 .page { min-height: 100vh; display: flex; flex-wrap: wrap; }
@@ -95,6 +96,21 @@ button, input { font: inherit; }
 .champ input[type="range"] { padding: 0; border: 0; background: none; accent-color: var(--lien); max-width: 420px; }
 .champ input { min-height: 44px; border-radius: 8px; border: 1px solid var(--champ-trait); padding: 0 12px; width: 100%; color: var(--texte); background: var(--carte); }
 .erreur { background: var(--rouge-fond); color: var(--rouge-texte); border-radius: 10px; padding: 12px 14px; font-weight: 600; }
+.succes { background: var(--vert-fond); color: var(--vert-texte); border-radius: 10px; padding: 12px 14px; font-weight: 600; }
+.libre { white-space: pre-line; overflow-wrap: anywhere; }
+
+/* Écriture : formulaires, choix d'une option, confirmation d'une fusion. */
+.champ textarea { min-height: 96px; border-radius: 8px; border: 1px solid var(--champ-trait); padding: 10px 12px; width: 100%; color: var(--texte); background: var(--carte); resize: vertical; line-height: 1.5; }
+.choix { border: 0; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 8px; min-width: 0; }
+.choix legend { font-weight: 600; font-size: 14px; padding: 0; margin-bottom: 6px; }
+.choix label, .case { display: flex; align-items: flex-start; gap: 10px; min-height: 44px; padding: 10px 12px; border: 1px solid var(--trait); border-radius: 8px; cursor: pointer; overflow-wrap: anywhere; }
+.choix label:has(input:checked) { border: 2px solid var(--lien); padding: 9px 11px; }
+.choix input, .case input { margin: 3px 0 0; width: 18px; height: 18px; flex: none; accent-color: var(--lien); }
+.choix-etat { margin-top: 8px; width: 100%; min-height: 36px; border-radius: 6px; border: 1px solid var(--champ-trait); background: var(--carte); color: var(--texte); padding: 0 8px; font-size: 13px; }
+.confirmation { border: 2px solid var(--ambre-trait); background: var(--ambre-clair); border-radius: 12px; padding: 12px; display: flex; flex-direction: column; gap: 10px; }
+.confirmation .ligne { background: var(--carte); }
+.confirmation .description { background: var(--carte); border: 1px solid var(--trait); border-radius: 8px; padding: 10px 12px; max-height: 320px; overflow: auto; }
+.confirmation .case { background: var(--carte); }
 .vide { color: var(--texte-2); font-size: 14px; }
 
 @media (max-width: 720px) {

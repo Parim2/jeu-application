@@ -1,5 +1,6 @@
-// Atelier : application de pilotage, première version, en lecture seule.
-// Elle lit le dépôt de pilotage sur GitHub et n'y écrit jamais.
+// Atelier : application de pilotage.
+// Elle lit le dépôt de pilotage sur GitHub. Avec un jeton d'écriture, elle y écrit aussi :
+// réponses aux questions, idées, états des tâches, fusions acceptées par Lucas.
 
 (function () {
   'use strict';
@@ -18,9 +19,19 @@
   var empreinte = '';
   var dernierAffichage = 0;
   var VEILLE = 20000;
+  var relancer = false;            // une relecture demandée pendant une autre
+  var affichageEnAttente = false;  // des données neuves attendent la fin d'une saisie
+
+  // Écriture : brouillons des formulaires, envois en cours, messages de retour.
+  var brouillons = {};             // réponse en cours de saisie, par chemin de question
+  var brouillonIdee = '';
+  var envois = {};                 // clé d'action -> vrai pendant l'envoi
+  var retours = {};                // clé d'action -> { texte, type: 'ok' | 'erreur' }
+  var fusionOuverte = null;        // numéro de la fusion dont on affiche la confirmation
+  var supprimerBranche = true;
 
   var RUBRIQUES = [
-    ['aujourdhui', 'Aujourd\'hui'], ['taches', 'Tâches'], ['decider', 'À décider'],
+    ['aujourdhui', 'Aujourd\'hui'], ['taches', 'Tâches'], ['decider', 'À décider'], ['idees', 'Idées'],
     ['sessions', 'Sessions'], ['fusions', 'Fusions'], ['passations', 'Passations'],
     ['lecons', 'Leçons'], ['reglages', 'Réglages']
   ];
@@ -28,6 +39,10 @@
     ['a_faire', 'À faire'], ['en_cours', 'En cours'], ['a_verifier', 'À vérifier'],
     ['attend_lucas', 'Attend Lucas'], ['fait', 'Fait']
   ];
+  function libelleEtat(e) {
+    var x = ETATS.filter(function (k) { return k[0] === e; })[0];
+    return x ? x[1] : e;
+  }
 
   // ---------- Réglages, gardés dans ce navigateur seulement ----------
 
@@ -37,7 +52,7 @@
     var theme = ['auto', 'clair', 'sombre'].indexOf(v.theme) >= 0 ? v.theme : 'auto';
     var niveau = function (x, defaut) { x = Number(x); return isFinite(x) && x >= 0 && x <= 100 ? x : defaut; };
     return {
-      proprietaire: v.proprietaire || 'Parim2', depot: v.depot || 'jeu-conception-pilotage', jeton: v.jeton || '', theme: theme,
+      proprietaire: v.proprietaire || 'Parim2', depot: v.depot || 'jeu-conception-pilotage', jeton: v.jeton || '', jetonEcriture: v.jetonEcriture || '', theme: theme,
       lumClair: niveau(v.lumClair === undefined ? NaN : v.lumClair, 50), lumSombre: niveau(v.lumSombre === undefined ? NaN : v.lumSombre, 30)
     };
   }
@@ -45,6 +60,10 @@
   function enregistrerReglages() {
     try { localStorage.setItem(CLE, JSON.stringify(reglages)); return true; } catch (e) { return false; }
   }
+
+  // Le jeton d'écriture sait aussi lire : il suffit seul.
+  function jetonLecture() { return reglages.jeton || reglages.jetonEcriture; }
+  function peutEcrire() { return !!reglages.jetonEcriture; }
 
   // ---------- Thème clair ou sombre ----------
 
@@ -115,11 +134,14 @@
     return '/repos/' + encodeURIComponent(reglages.proprietaire) + '/' + encodeURIComponent(reglages.depot);
   }
 
+  // cache: 'no-cache' : le navigateur redemande toujours à GitHub si la réponse a changé,
+  // pour ne jamais afficher une version gardée en mémoire après une écriture.
   function appel(chemin, brut) {
     return fetch('https://api.github.com' + chemin, {
+      cache: 'no-cache',
       headers: {
         'Accept': brut ? 'application/vnd.github.raw+json' : 'application/vnd.github+json',
-        'Authorization': 'Bearer ' + reglages.jeton,
+        'Authorization': 'Bearer ' + jetonLecture(),
         'X-GitHub-Api-Version': '2022-11-28'
       }
     }).then(function (r) {
@@ -142,6 +164,204 @@
     return liste.filter(function (f) { return f.type === 'file' && /\.md$/.test(f.name) && f.name !== 'MODELE.md' && f.name !== 'LISEZ-MOI.md'; });
   }
 
+  // ---------- Écriture sur GitHub, avec le jeton d'écriture ----------
+
+  function erreurCode(message, code, statut) {
+    var e = new Error(message);
+    e.code = code; e.status = statut;
+    return e;
+  }
+
+  // Un appel qui écrit (ou une lecture fraîche avant d'écrire). absentPermis : une réponse 404 rend null.
+  function ecrire(methode, chemin, corps, absentPermis) {
+    return fetch('https://api.github.com' + chemin, {
+      method: methode,
+      cache: 'no-store',
+      headers: {
+        'Accept': 'application/vnd.github+json',
+        'Authorization': 'Bearer ' + reglages.jetonEcriture,
+        'X-GitHub-Api-Version': '2022-11-28',
+        'Content-Type': 'application/json'
+      },
+      body: corps ? JSON.stringify(corps) : undefined
+    }).then(function (r) {
+      if (r.status === 404 && absentPermis) return null;
+      if (r.ok) return r.status === 204 ? null : r.json();
+      return r.json().catch(function () { return {}; }).then(function (j) {
+        var detail = j && j.message ? ' GitHub a répondu : « ' + j.message + ' ».' : '';
+        var textes = {
+          401: 'Le jeton d\'écriture est refusé ou expiré. Vérifie-le dans les réglages.',
+          403: 'GitHub refuse l\'écriture : le jeton d\'écriture n\'a pas les droits nécessaires (Contents et Pull requests en écriture), ou la limite d\'appels est atteinte.',
+          404: 'GitHub ne trouve pas la cible : la branche a peut-être été supprimée, ou le jeton d\'écriture n\'a pas accès à ce dépôt.',
+          409: 'Le fichier a changé sur GitHub pendant l\'écriture.',
+          422: 'GitHub a refusé la demande.'
+        };
+        throw erreurCode((textes[r.status] || 'GitHub a répondu par une erreur ' + r.status + '.') + detail, r.status === 409 ? 'conflit' : 'http', r.status);
+      });
+    });
+  }
+
+  function cheminFichier(chemin) {
+    return racineApi() + '/contents/' + chemin.split('/').map(encodeURIComponent).join('/');
+  }
+
+  // Lit la version actuelle d'un fichier, la transforme, et l'écrit en un enregistrement.
+  // GitHub refuse l'écriture si le fichier a changé depuis la lecture : rien n'est jamais écrasé sans le savoir.
+  // shaAttendu : l'empreinte de la version que Lucas a sous les yeux. Si le fichier a changé depuis, rien n'est écrit.
+  // Sans shaAttendu, un changement survenu entre la lecture et l'écriture provoque un seul nouvel essai.
+  function modifierFichier(chemin, branche, transformer, message, shaAttendu) {
+    var resultat = null;
+    function essai(n) {
+      return ecrire('GET', cheminFichier(chemin) + '?ref=' + encodeURIComponent(branche), null, true).then(function (f) {
+        if (f && f.type !== 'file') throw erreurCode('« ' + chemin + ' » n\'est pas un fichier.', 'http');
+        var contenu = f ? P.depuisBase64(f.content) : null;
+        if (shaAttendu && (!f || f.sha !== shaAttendu)) throw erreurCode('Le fichier a changé sur GitHub.', 'change');
+        var nouveau = transformer(contenu);
+        var corps = { message: message, content: P.versBase64(nouveau), branch: branche };
+        if (f) corps.sha = f.sha;
+        return ecrire('PUT', cheminFichier(chemin), corps).then(function (r) {
+          resultat = { contenu: nouveau, sha: r && r.content ? r.content.sha : '' };
+          return resultat;
+        });
+      }).catch(function (e) {
+        if (n === 0 && !shaAttendu && (e.status === 409 || e.status === 422)) return essai(1);
+        throw e;
+      });
+    }
+    return essai(0);
+  }
+
+  function retour(cle, texte, type) { retours[cle] = { texte: texte, type: type }; }
+
+  function blocRetour(cle) {
+    var r = retours[cle];
+    if (!r) return null;
+    return h('div', { classe: r.type === 'ok' ? 'succes' : 'erreur', role: r.type === 'ok' ? 'status' : 'alert' }, r.texte);
+  }
+
+  // ---------- Les actions d'écriture ----------
+
+  function brouillonDe(dec) {
+    if (!brouillons[dec.chemin]) {
+      var m = /option\s+(\d+)/i.exec(dec.reponse || '');
+      brouillons[dec.chemin] = {
+        choix: m ? m[1] : (/^aucune/i.test(dec.reponse || '') ? 'aucune' : ''),
+        notes: dec.notes || ''
+      };
+    }
+    return brouillons[dec.chemin];
+  }
+
+  // mode : 'reponse' (choisir une option) ou 'reflexion' (garder la question de côté, avec une note).
+  function repondre(dec, mode) {
+    var cle = 'decision:' + dec.chemin;
+    var b = brouillonDe(dec);
+    var reponse = null;
+    if (mode === 'reponse') {
+      if (!b.choix) { retour(cle, 'Choisis une option, ou « Aucune de ces options ».', 'erreur'); afficher(); return; }
+      if (b.choix === 'aucune') {
+        if (!b.notes.trim()) { retour(cle, 'Tu n\'as choisi aucune option : explique ta réponse dans la note.', 'erreur'); afficher(); return; }
+        reponse = 'Aucune des options proposées : voir les notes de Lucas.';
+      } else {
+        var o = dec.options.filter(function (x) { return String(x.numero) === b.choix; })[0];
+        reponse = 'Option ' + b.choix + (o ? ' : ' + o.titre : '');
+      }
+    }
+    var etat = mode === 'reponse' ? 'repondue' : 'en_reflexion';
+    var message = (mode === 'reponse' ? 'Réponse de Lucas' : 'Question gardée en réflexion') + ' : « ' + dec.titre + ' » (depuis l\'application)';
+    envois[cle] = true; delete retours[cle]; afficher();
+    modifierFichier(dec.chemin, dec.branche, function (md) {
+      if (md === null) throw erreurCode('La question n\'existe plus sur la branche « ' + dec.branche + ' ».', 'absent');
+      return P.ecrireReponse(md, { etat: etat, reponse: reponse, notes: b.notes });
+    }, message, dec.sha).then(function (r) {
+      // On affiche tout de suite la version écrite, sans attendre la relecture.
+      var nouvelle = P.lireDecision(r.contenu, dec.chemin, dec.branche);
+      nouvelle.url = dec.url; nouvelle.sha = r.sha;
+      var liste = donnees ? donnees.decisions : [];
+      for (var i = 0; i < liste.length; i++) if (liste[i].chemin === dec.chemin) liste[i] = nouvelle;
+      delete brouillons[dec.chemin];
+      retour(cle, (mode === 'reponse' ? 'Réponse enregistrée' : 'Question gardée en réflexion') + ' sur la branche « ' + dec.branche + ' ».', 'ok');
+    }).catch(function (e) {
+      if (e.code === 'change') retour(cle, 'La question a changé sur GitHub depuis que tu l\'as ouverte. Elle va être relue : vérifie-la, puis renvoie ta réponse. Ta note est gardée.', 'erreur');
+      else retour(cle, e.message || 'L\'écriture a échoué.', 'erreur');
+    }).then(function () {
+      delete envois[cle];
+      afficher();
+      charger(true);
+    });
+  }
+
+  function changerEtat(t, nouveau) {
+    var cle = 'taches';
+    var ancien = t.etat;
+    if (nouveau === ancien) return;
+    envois['tache:' + t.tache] = true; delete retours[cle]; afficher();
+    modifierFichier('pilotage/taches.md', BRANCHE_PRINCIPALE, function (md) {
+      if (md === null) throw erreurCode('Le fichier pilotage/taches.md est introuvable.', 'absent');
+      return P.changerEtatTache(md, t.tache, ancien, nouveau);
+    }, 'Tâche « ' + t.tache + ' » : ' + ancien + ' → ' + nouveau + ' (depuis l\'application)').then(function (r) {
+      if (donnees) donnees.taches = P.lireTaches(r.contenu);
+      retour(cle, 'La tâche « ' + t.tache + ' » est passée à « ' + libelleEtat(nouveau) + ' ».', 'ok');
+    }).catch(function (e) {
+      retour(cle, e.code === 'change' ? e.message + ' La liste va être relue.' : (e.message || 'L\'écriture a échoué.'), 'erreur');
+    }).then(function () {
+      delete envois['tache:' + t.tache];
+      afficherAnime();
+      charger(true);
+    });
+  }
+
+  function noterIdee() {
+    var cle = 'idee';
+    var texte = brouillonIdee.trim();
+    if (!texte) { retour(cle, 'Écris d\'abord ton idée.', 'erreur'); afficher(); return; }
+    envois[cle] = true; delete retours[cle]; afficher();
+    modifierFichier('pilotage/idees.md', BRANCHE_PRINCIPALE, function (md) {
+      return P.ajouterIdee(md, P.dateDuJour(new Date()), texte);
+    }, 'Idée notée depuis l\'application').then(function (r) {
+      if (donnees) donnees.idees = P.lireIdees(r.contenu);
+      brouillonIdee = '';
+      retour(cle, 'Idée notée dans pilotage/idees.md.', 'ok');
+    }).catch(function (e) {
+      retour(cle, (e.message || 'L\'écriture a échoué.') + ' Ton texte est gardé.', 'erreur');
+    }).then(function () {
+      delete envois[cle];
+      afficher();
+      charger(true);
+    });
+  }
+
+  // Accepter une fusion. Le « sha » envoyé est la dernière version de la branche que Lucas a vue :
+  // si la branche a reçu d'autres changements depuis, GitHub refuse.
+  function fusionner(f) {
+    var cle = 'fusions';
+    var supprimer = supprimerBranche && f.memeDepot;
+    envois['fusion:' + f.numero] = true; delete retours[cle]; afficher();
+    ecrire('PUT', racineApi() + '/pulls/' + f.numero + '/merge', f.sha ? { merge_method: 'merge', sha: f.sha } : { merge_method: 'merge' }).then(function () {
+      var fait = 'La fusion n° ' + f.numero + ' « ' + f.titre + ' » est acceptée.';
+      if (!supprimer) return fait;
+      return ecrire('DELETE', racineApi() + '/git/refs/heads/' + f.branche.split('/').map(encodeURIComponent).join('/')).then(function () {
+        return fait + ' La branche « ' + f.branche + ' » est supprimée.';
+      }, function (e) {
+        return fait + ' Mais la branche « ' + f.branche + ' » n\'a pas pu être supprimée : ' + e.message;
+      });
+    }).then(function (texte) {
+      fusionOuverte = null;
+      if (donnees) donnees.fusions = donnees.fusions.filter(function (x) { return x.numero !== f.numero; });
+      retour(cle, texte, 'ok');
+    }).catch(function (e) {
+      var texte = e.message || 'La fusion a échoué.';
+      if (e.status === 409) texte = 'La branche « ' + f.branche + ' » a reçu de nouveaux changements depuis l\'affichage. La liste va être relue : relis la fusion avant de l\'accepter.';
+      else if (e.status === 405) texte = 'GitHub refuse cette fusion pour l\'instant : un conflit à résoudre, des vérifications en cours, ou une règle du dépôt. Ouvre-la sur GitHub pour voir pourquoi.';
+      if (e.status === 409) fusionOuverte = null;
+      retour(cle, texte, 'erreur');
+    }).then(function () {
+      delete envois['fusion:' + f.numero];
+      afficher();
+      charger(true);
+    });
+  }
+
   // ---------- Chargement ----------
 
   // Résume l'état du dépôt en une ligne : la tête de chaque branche et chaque fusion ouverte.
@@ -153,12 +373,12 @@
 
   // silencieux : l'écran reste tel quel pendant la lecture, puis les éléments se déplacent.
   function charger(silencieux) {
-    if (!reglages.jeton) { donnees = null; erreur = ''; afficher(); return Promise.resolve(); }
-    if (enCours) return Promise.resolve();
+    if (!jetonLecture()) { donnees = null; erreur = ''; afficher(); return Promise.resolve(); }
+    if (enCours) { relancer = true; return Promise.resolve(); }
     enCours = true;
     if (!silencieux) { erreur = ''; afficher(); }
 
-    var d = { taches: [], decisions: [], sessions: [], fusions: [], passations: [], lecons: [], derniere: null, a: Date.now() };
+    var d = { taches: [], decisions: [], idees: [], sessions: [], fusions: [], passations: [], lecons: [], derniere: null, a: Date.now() };
     var decisions = {}, passations = {}, contenus = {};
 
     function parBranche(b) {
@@ -186,6 +406,7 @@
             if (!principale && decisions[f.path]) return;
             var dec = P.lireDecision(md, f.path, b);
             dec.url = f.html_url;
+            dec.sha = f.sha;
             decisions[f.path] = dec;
           });
         }));
@@ -196,23 +417,31 @@
       appel(racineApi() + '/branches?per_page=100', false),
       fichier('pilotage/taches.md', BRANCHE_PRINCIPALE),
       appel(racineApi() + '/pulls?state=open&per_page=50', false),
-      dossier('pilotage/lecons', BRANCHE_PRINCIPALE)
+      dossier('pilotage/lecons', BRANCHE_PRINCIPALE),
+      fichier('pilotage/idees.md', BRANCHE_PRINCIPALE)
     ]).then(function (r) {
       if (r[0] === null) throw new Error('Dépôt introuvable. Vérifie son nom et les droits du jeton dans les réglages.');
       var branches = r[0].map(function (b) { return b.name; });
       d.empreinte = empreinteDe(r[0], r[2]);
       d.taches = P.lireTaches(r[1] || '');
       d.fusions = (r[2] || []).map(function (p) {
-        return { numero: p.number, titre: p.title, branche: p.head ? p.head.ref : '', url: p.html_url, date: p.updated_at, brouillon: !!p.draft };
+        var depot = (reglages.proprietaire + '/' + reglages.depot).toLowerCase();
+        return {
+          numero: p.number, titre: p.title, branche: p.head ? p.head.ref : '', url: p.html_url, date: p.updated_at, brouillon: !!p.draft,
+          sha: p.head ? p.head.sha : '', description: p.body || '',
+          memeDepot: !!(p.head && p.head.repo && String(p.head.repo.full_name).toLowerCase() === depot)
+        };
       });
+      d.idees = P.lireIdees(r[4] || '');
       d.lecons = notes(r[3]).map(function (f) { return { nom: f.name, url: f.html_url }; });
       // La branche principale d'abord, puis les autres.
       return parBranche(BRANCHE_PRINCIPALE).then(function () {
         return Promise.all(branches.filter(function (b) { return b !== BRANCHE_PRINCIPALE; }).map(parBranche));
       });
     }).then(function () {
+      var rang = function (x) { return x.repondue ? 2 : (x.reflexion ? 1 : 0); };
       d.decisions = Object.keys(decisions).map(function (k) { return decisions[k]; })
-        .sort(function (x, y) { return (x.repondue - y.repondue) || (x.chemin < y.chemin ? 1 : -1); });
+        .sort(function (x, y) { return (rang(x) - rang(y)) || (x.chemin < y.chemin ? 1 : -1); });
       d.passations = Object.keys(passations).map(function (k) { return passations[k]; })
         .sort(function (x, y) { return x.nom < y.nom ? 1 : -1; });
       d.sessions.sort(function (x, y) { return x.date < y.date ? 1 : -1; });
@@ -225,18 +454,22 @@
       if (!silencieux || !donnees) erreur = (e && e.message) || 'Le chargement a échoué.';
     }).then(function () {
       enCours = false;
-      if (silencieux) afficherAnime(); else afficher();
+      // Pendant une saisie, l'écran ne bouge pas : il sera redessiné à la fin de la saisie.
+      if (saisieEnCours()) affichageEnAttente = true;
+      else if (silencieux) afficherAnime(); else afficher();
+      if (relancer) { relancer = false; charger(true); }
     });
   }
 
   // Veille : deux appels légers pour savoir si quelque chose a bougé. Le chargement complet ne part que si oui.
   function saisieEnCours() {
     var e = document.activeElement;
-    return !!e && (e.tagName === 'INPUT' || e.tagName === 'TEXTAREA');
+    return !!e && (e.tagName === 'INPUT' || e.tagName === 'TEXTAREA' || e.tagName === 'SELECT');
   }
 
   function veiller() {
-    if (!reglages.jeton || enCours || !donnees || vue === 'reglages' || document.visibilityState !== 'visible') return;
+    if (affichageEnAttente && !saisieEnCours() && !enCours) afficherAnime();
+    if (!jetonLecture() || enCours || !donnees || vue === 'reglages' || document.visibilityState !== 'visible') return;
     Promise.all([
       appel(racineApi() + '/branches?per_page=100', false),
       appel(racineApi() + '/pulls?state=open&per_page=50', false)
@@ -262,7 +495,8 @@
   }
 
   function recente(s) { var t = Date.parse(s.date); return !isNaN(t) && Date.now() - t < RECENT; }
-  function enAttente() { return donnees.decisions.filter(function (x) { return !x.repondue; }); }
+  function enAttente() { return donnees.decisions.filter(function (x) { return !x.repondue && !x.reflexion; }); }
+  function enReflexion() { return donnees.decisions.filter(function (x) { return x.reflexion; }); }
   function fusionDe(branche) { return donnees.fusions.filter(function (f) { return f.branche === branche; })[0]; }
 
   function pastilleSession(s) {
@@ -283,21 +517,48 @@
   }
 
   function ligneDecision(dec) {
-    return h('div', { classe: 'ligne' + (dec.repondue ? '' : ' alerte'), style: glisse('d', dec.chemin) },
+    var attend = !dec.repondue && !dec.reflexion;
+    return h('div', { classe: 'ligne' + (attend ? ' alerte' : ''), style: glisse('d', dec.chemin) },
       h('div', { classe: 'corps' },
         h('div', { classe: 'nom' }, dec.titre),
         h('div', { classe: 'detail' }, [dec.options.length + ' options', dec.demandePar, dec.date].filter(Boolean).join(' · '))),
       dec.repondue ? h('span', { classe: 'pastille vert' }, 'Répondue') : null,
-      h('button', { classe: 'bouton' + (dec.repondue ? '' : ' plein'), type: 'button', clic: function () { decisionOuverte = dec.chemin; aller('decider'); } }, 'Lire les options'));
+      dec.reflexion ? h('span', { classe: 'pastille bleu' }, 'En réflexion') : null,
+      h('button', { classe: 'bouton' + (attend ? ' plein' : ''), type: 'button', clic: function () { decisionOuverte = dec.chemin; aller('decider'); } }, attend && peutEcrire() ? 'Lire et répondre' : 'Lire les options'));
   }
 
   function ligneFusion(f) {
-    return h('div', { classe: 'ligne', style: glisse('f', String(f.numero)) },
+    var envoi = !!envois['fusion:' + f.numero];
+    var ouverte = fusionOuverte === f.numero;
+    var ligne = h('div', { classe: 'ligne', style: glisse('f', String(f.numero)) },
       h('span', { classe: 'pastille ' + (f.brouillon ? '' : 'vert') }, f.brouillon ? 'Brouillon' : 'À relire'),
       h('div', { classe: 'corps' },
         h('div', { classe: 'nom' }, 'N° ' + f.numero + ' · ' + f.titre),
         h('div', { classe: 'detail' }, f.branche + ' · ' + P.ilYA(f.date))),
-      lienExterne(f.url, 'Ouvrir sur GitHub'));
+      lienExterne(f.url, 'Ouvrir sur GitHub'),
+      peutEcrire() && !f.brouillon && !ouverte ? h('button', { classe: 'bouton', type: 'button', clic: function () {
+        fusionOuverte = f.numero; supprimerBranche = true; delete retours.fusions; afficher();
+      } }, 'Accepter…') : null);
+    if (!ouverte) return ligne;
+    // La confirmation : Lucas voit ce qu'il accepte, et confirme à chaque fois.
+    return h('div', { classe: 'confirmation' },
+      ligne,
+      h('h3', {}, 'Accepter la fusion n° ' + f.numero + ' ?'),
+      h('p', {}, 'Les changements de la branche « ' + f.branche + ' » entreront dans la branche principale « ' + BRANCHE_PRINCIPALE + ' ». Ce geste ne s\'annule pas depuis l\'application.'),
+      f.description ? h('div', { classe: 'description' }, h('div', { classe: 'discret' }, 'Ce que dit la demande de fusion :'), texteMarkdown(f.description)) : null,
+      f.memeDepot ? h('label', { classe: 'case' },
+        h('input', { type: 'checkbox', checked: supprimerBranche, disabled: envoi, 'sur:change': function (ev) { supprimerBranche = ev.target.checked; } }),
+        'Supprimer la branche « ' + f.branche + ' » après la fusion (GitHub permet de la restaurer depuis la page de la fusion)') : null,
+      h('div', { classe: 'rangee' },
+        h('button', { classe: 'bouton plein', type: 'button', disabled: envoi, clic: function () { fusionner(f); } }, envoi ? 'Fusion en cours…' : 'Oui, fusionner n° ' + f.numero),
+        h('button', { classe: 'bouton', type: 'button', disabled: envoi, clic: function () { fusionOuverte = null; afficher(); } }, 'Annuler')));
+  }
+
+  // Une liste dans une carte, avec le message du dernier geste au-dessus.
+  function listeAvecRetour(cle, elements, vide) {
+    var r = blocRetour(cle);
+    if (!elements.length) return [r, h('p', { classe: 'vide' }, vide)];
+    return [r].concat(elements);
   }
 
   function tableauTaches() {
@@ -307,9 +568,24 @@
       return h('div', { classe: 'colonne' },
         h('h3', {}, e[1] + ' · ' + liste.length),
         liste.length ? liste.map(function (t) {
-          return h('div', { classe: 'tache', style: glisse('t', t.tache) }, t.tache, t.qui ? h('div', { classe: 'qui' }, t.qui) : null);
+          return h('div', { classe: 'tache', style: glisse('t', t.tache) }, t.tache, t.qui ? h('div', { classe: 'qui' }, t.qui) : null,
+            peutEcrire() ? choixEtat(t) : null);
         }) : h('p', { classe: 'vide' }, 'Rien'));
     }));
+  }
+
+  // La liste déroulante qui change l'état d'une tâche. Le choix s'écrit aussitôt dans pilotage/taches.md.
+  function choixEtat(t) {
+    var envoi = !!envois['tache:' + t.tache];
+    var connu = ETATS.some(function (e) { return e[0] === t.etat; });
+    var options = (connu ? [] : [[t.etat, t.etat + ' (inconnu)']]).concat(ETATS);
+    return h('select', { classe: 'choix-etat', 'aria-label': 'État de la tâche « ' + t.tache + ' »', disabled: envoi,
+      'sur:change': function (ev) { changerEtat(t, ev.target.value); } },
+      options.map(function (e) { return h('option', { value: e[0], selected: e[0] === t.etat }, envoi && e[0] === t.etat ? 'Enregistrement…' : e[1]); }));
+  }
+
+  function carteTaches(titre) {
+    return carte(titre, '', donnees.taches.length ? [blocRetour('taches'), tableauTaches()] : null, 'Le fichier pilotage/taches.md est vide ou introuvable.');
   }
 
   // Affiche un texte markdown simple : titres, listes, paragraphes.
@@ -351,11 +627,12 @@
         compteur('Sessions récentes', recentes.length),
         compteur('Fusions à relire', donnees.fusions.length, donnees.fusions.length > 0)),
       h('div', { classe: 'rangee' },
-        carte('À décider', 'moyen', attente.map(ligneDecision), 'Aucune question en attente.'),
+        carte('À décider', 'moyen', attente.length || enReflexion().length ? attente.map(ligneDecision).concat(enReflexion().length ? [h('p', { classe: 'discret' },
+          enReflexion().length + (enReflexion().length > 1 ? ' questions gardées' : ' question gardée') + ' en réflexion, dans « À décider ».')] : []) : null, 'Aucune question en attente.'),
         carte('Sessions', 'large', recentes.map(ligneSession), 'Aucune session depuis deux jours.')),
-      carte('Tâches', '', donnees.taches.length ? tableauTaches() : null, 'Le fichier pilotage/taches.md est vide ou introuvable.'),
+      carteTaches('Tâches'),
       h('div', { classe: 'rangee' },
-        carte('Fusions à relire', 'moyen', donnees.fusions.map(ligneFusion), 'Aucune fusion ouverte.'),
+        carte('Fusions à relire', 'moyen', listeAvecRetour('fusions', donnees.fusions.map(ligneFusion), 'Aucune fusion ouverte.')),
         carte('Dernière passation', 'moyen', donnees.derniere ? [h('p', { classe: 'discret' }, donnees.passations[0].nom), texteMarkdown(donnees.derniere)] : null, 'Aucune note de passation pour l\'instant.'))
     ];
   }
@@ -364,7 +641,8 @@
     return [
       h('div', {}, h('button', { classe: 'lien-bouton', type: 'button', clic: function () { decisionOuverte = null; afficher(); } }, 'Retour à la liste « À décider »')),
       entete(dec.titre, [dec.demandePar && ('Demandé par ' + dec.demandePar), dec.options.length + ' options', dec.tache && ('bloque « ' + dec.tache + ' »')].filter(Boolean).join(' · ')),
-      h('div', {}, dec.repondue ? h('span', { classe: 'pastille vert' }, 'Répondue') : h('span', { classe: 'pastille ambre' }, 'En attente de ta réponse')),
+      h('div', {}, dec.repondue ? h('span', { classe: 'pastille vert' }, 'Répondue') :
+        dec.reflexion ? h('span', { classe: 'pastille bleu' }, 'En réflexion') : h('span', { classe: 'pastille ambre' }, 'En attente de ta réponse')),
       h('section', { classe: 'carte' },
         h('h2', {}, 'Le contexte'),
         h('p', {}, dec.contexte || 'Aucun contexte écrit.'),
@@ -381,10 +659,62 @@
       })),
       h('section', { classe: 'carte' },
         h('h2', {}, 'La recommandation'), h('p', {}, dec.recommandation || 'Aucune recommandation écrite.'),
-        h('h2', {}, 'Ta réponse'), h('p', {}, dec.reponse || 'Pas encore de réponse.'),
-        dec.notes ? [h('h2', {}, 'Tes notes'), h('p', {}, dec.notes)] : null,
-        h('p', { classe: 'discret' }, 'Cette version ne fait que lire. Pour répondre, écris ta réponse dans la session concernée, ou dans le fichier sur GitHub. Branche : ' + dec.branche + '.'),
-        h('div', {}, lienExterne(dec.url, 'Ouvrir le fichier sur GitHub', 'bouton')))
+        h('h2', {}, 'Ta réponse'), h('p', { classe: 'libre' }, dec.reponse || 'Pas encore de réponse.'),
+        dec.notes ? [h('h2', {}, 'Tes notes'), h('p', { classe: 'libre' }, dec.notes)] : null,
+        h('div', {}, lienExterne(dec.url, 'Ouvrir le fichier sur GitHub', 'bouton'))),
+      formulaireReponse(dec)
+    ];
+  }
+
+  function formulaireReponse(dec) {
+    var cle = 'decision:' + dec.chemin;
+    if (!peutEcrire()) {
+      return h('section', { classe: 'carte' }, h('h2', {}, 'Répondre'),
+        blocRetour(cle),
+        h('p', {}, 'Pour répondre d\'ici, ajoute un jeton d\'écriture dans les réglages. Sinon, écris ta réponse dans la session concernée, ou dans le fichier sur GitHub (branche « ' + dec.branche + ' »).'));
+    }
+    var b = brouillonDe(dec);
+    var envoi = !!envois[cle];
+    var nom = 'choix-' + dec.chemin;
+    var choix = dec.options.map(function (o) { return [String(o.numero), 'Option ' + o.numero + ' : ' + o.titre + (dec.recommandee === o.numero ? ' (recommandée)' : '')]; })
+      .concat([['aucune', 'Aucune de ces options (je m\'explique dans la note)']]);
+    return h('section', { classe: 'carte' },
+      h('h2', {}, dec.repondue ? 'Changer ta réponse' : 'Répondre'),
+      h('fieldset', { classe: 'choix', disabled: envoi },
+        h('legend', {}, 'Ton choix'),
+        choix.map(function (c) {
+          return h('label', {},
+            h('input', { type: 'radio', name: nom, value: c[0], checked: b.choix === c[0], 'sur:change': function () { b.choix = c[0]; } }),
+            h('span', {}, c[1]));
+        })),
+      h('div', { classe: 'champ' },
+        h('label', { for: 'note-reponse' }, 'Ta note (facultative)'),
+        h('textarea', { id: 'note-reponse', rows: '4', disabled: envoi, 'sur:input': function (ev) { b.notes = ev.target.value; } }, b.notes)),
+      blocRetour(cle),
+      h('div', { classe: 'rangee' },
+        h('button', { classe: 'bouton plein', type: 'button', disabled: envoi, clic: function () { repondre(dec, 'reponse'); } }, envoi ? 'Envoi…' : 'Envoyer ma réponse'),
+        h('button', { classe: 'bouton', type: 'button', disabled: envoi, clic: function () { repondre(dec, 'reflexion'); } }, 'Garder en réflexion')),
+      h('p', { classe: 'discret' }, 'S\'écrit dans le fichier de la question, sur la branche « ' + dec.branche + ' ». « Garder en réflexion » enregistre seulement ta note, sans choisir.'));
+  }
+
+  function vueIdees() {
+    var cle = 'idee';
+    var envoi = !!envois[cle];
+    var liste = donnees.idees.slice().reverse();
+    return [
+      entete('Idées', 'Notées dans pilotage/idees.md, sur la branche principale.'),
+      h('section', { classe: 'carte' },
+        h('h2', {}, 'Noter une idée'),
+        peutEcrire() ? [
+          h('div', { classe: 'champ' },
+            h('label', { for: 'idee' }, 'Ton idée'),
+            h('textarea', { id: 'idee', rows: '3', disabled: envoi, 'sur:input': function (ev) { brouillonIdee = ev.target.value; } }, brouillonIdee)),
+          blocRetour(cle),
+          h('div', {}, h('button', { classe: 'bouton plein', type: 'button', disabled: envoi, clic: noterIdee }, envoi ? 'Envoi…' : 'Noter l\'idée'))
+        ] : h('p', {}, 'Pour noter une idée d\'ici, ajoute un jeton d\'écriture dans les réglages.')),
+      carte('Les idées, la plus récente en haut', '', liste.map(function (i) {
+        return h('div', { classe: 'ligne' }, h('div', { classe: 'corps' }, h('div', { classe: 'libre' }, i.texte), i.date ? h('div', { classe: 'detail' }, i.date) : null));
+      }), 'Aucune idée notée pour l\'instant.')
     ];
   }
 
@@ -411,17 +741,18 @@
       h('section', { classe: 'carte' },
         champ('r-proprietaire', 'Compte GitHub', reglages.proprietaire),
         champ('r-depot', 'Dépôt de pilotage', reglages.depot),
-        champ('r-jeton', 'Jeton de lecture', reglages.jeton, 'password', 'Un jeton « fine-grained », limité à ce seul dépôt, avec les droits Contents et Pull requests en lecture seule.'),
+        champ('r-jeton', 'Jeton de lecture (facultatif avec un jeton d\'écriture)', reglages.jeton, 'password', 'Un jeton « fine-grained », limité à ce seul dépôt, avec les droits Contents et Pull requests en lecture seule.'),
+        champ('r-jeton-ecriture', 'Jeton d\'écriture', reglages.jetonEcriture, 'password', 'Un jeton « fine-grained », limité à ce seul dépôt, avec les droits Contents et Pull requests en lecture et écriture. Il sert à répondre, noter une idée, changer l\'état d\'une tâche et accepter une fusion. Il sait aussi lire : seul, il suffit.'),
         h('div', { classe: 'rangee' },
           h('button', { classe: 'bouton plein', type: 'button', clic: function () {
-            reglages.proprietaire = lire('r-proprietaire'); reglages.depot = lire('r-depot'); reglages.jeton = lire('r-jeton');
+            reglages.proprietaire = lire('r-proprietaire'); reglages.depot = lire('r-depot'); reglages.jeton = lire('r-jeton'); reglages.jetonEcriture = lire('r-jeton-ecriture');
             var garde = enregistrerReglages();
             vue = 'aujourdhui';
             charger().then(function () { if (!garde) { erreur = 'Ce navigateur refuse de garder les réglages : il faudra les ressaisir à la prochaine ouverture.'; afficher(); } });
           } }, 'Enregistrer et charger'),
           h('button', { classe: 'bouton', type: 'button', clic: function () {
-            reglages.jeton = ''; enregistrerReglages(); donnees = null; afficher();
-          } }, 'Oublier le jeton'))),
+            reglages.jeton = ''; reglages.jetonEcriture = ''; enregistrerReglages(); donnees = null; afficher();
+          } }, 'Oublier les jetons'))),
       h('section', { classe: 'carte' },
         h('h2', {}, 'Apparence'),
         h('div', { classe: 'rangee', role: 'group', 'aria-label': 'Thème' }, [['auto', 'Comme l\'appareil'], ['clair', 'Clair'], ['sombre', 'Sombre']].map(function (t) {
@@ -440,8 +771,10 @@
       h('section', { classe: 'carte' },
         h('h2', {}, 'Ce que fait cette version'),
         h('ul', {},
-          h('li', {}, 'Elle lit le dépôt sur GitHub et n\'y écrit jamais.'),
-          h('li', {}, 'Le jeton n\'est envoyé qu\'à api.github.com.'),
+          h('li', {}, 'Elle lit le dépôt sur GitHub. Avec un jeton d\'écriture, elle y écrit tes réponses, tes idées, les états des tâches, et les fusions que tu acceptes.'),
+          h('li', {}, 'Une réponse s\'écrit sur la branche où se trouve la question. Une idée et un état de tâche s\'écrivent directement sur la branche principale.'),
+          h('li', {}, 'Elle n\'écrase jamais un fichier changé entre-temps : GitHub refuse, et elle te le dit.'),
+          h('li', {}, 'Les jetons restent dans ce navigateur et ne sont envoyés qu\'à api.github.com.'),
           h('li', {}, 'L\'état d\'une session arrive à chaque fin de tour, pas en direct.'),
           h('li', {}, 'Elle vérifie GitHub toutes les 20 secondes tant que la page est visible, et se met à jour seule quand quelque chose a bougé.'),
           h('li', {}, 'La branche principale fait foi : une branche n\'ajoute que les fichiers qui n\'y sont pas encore.')))
@@ -449,12 +782,13 @@
   }
 
   function contenuVue() {
-    if (vue === 'reglages' || !reglages.jeton) return vueReglages(reglages.jeton ? '' : 'Colle un jeton de lecture pour commencer.');
+    if (vue === 'reglages' || !jetonLecture()) return vueReglages(jetonLecture() ? '' : 'Colle un jeton pour commencer : un jeton d\'écriture, ou un jeton de lecture.');
     if (!donnees) return [entete('Atelier', enCours ? 'Chargement…' : 'Rien à afficher pour l\'instant.')];
-    if (vue === 'taches') return [entete('Tâches', 'Lu dans pilotage/taches.md, sur la branche principale.'), carte('Par état', '', donnees.taches.length ? tableauTaches() : null, 'Aucune tâche.')];
+    if (vue === 'taches') return [entete('Tâches', 'Lu dans pilotage/taches.md, sur la branche principale.' + (peutEcrire() ? ' Un état choisi s\'y écrit aussitôt.' : '')), carteTaches('Par état')];
     if (vue === 'decider') return vueDecider();
+    if (vue === 'idees') return vueIdees();
     if (vue === 'sessions') return [entete('Sessions', 'Une ligne par branche qui a un fichier d\'état.'), carte('Toutes les sessions', '', donnees.sessions.map(ligneSession), 'Aucune session.')];
-    if (vue === 'fusions') return [entete('Fusions', 'Les demandes de fusion ouvertes. Toi seul les acceptes.'), carte('À relire', '', donnees.fusions.map(ligneFusion), 'Aucune fusion ouverte.')];
+    if (vue === 'fusions') return [entete('Fusions', 'Les demandes de fusion ouvertes. Toi seul les acceptes.'), carte('À relire', '', listeAvecRetour('fusions', donnees.fusions.map(ligneFusion), 'Aucune fusion ouverte.'))];
     if (vue === 'passations') return [entete('Passations', 'Une note par fin de session.'),
       carte('Dernière note', '', donnees.derniere ? [h('p', { classe: 'discret' }, donnees.passations[0].nom), texteMarkdown(donnees.derniere)] : null, 'Aucune note pour l\'instant.'),
       carte('Toutes les notes', '', donnees.passations.map(function (p) {
@@ -469,6 +803,7 @@
 
   function aller(v) {
     if (v !== 'decider') decisionOuverte = null;
+    retours = {}; fusionOuverte = null;
     vue = v; afficher();
     var c = document.getElementById('contenu');
     c.focus(); window.scrollTo(0, 0);
@@ -481,12 +816,16 @@
   // Redessine en laissant le navigateur animer le passage de l'ancien écran au nouveau.
   function afficherAnime() {
     var calme = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-    if (document.startViewTransition && !calme && !saisieEnCours()) document.startViewTransition(afficher);
-    else afficher();
+    if (document.startViewTransition && !calme && !saisieEnCours()) {
+      // Une transition interrompue par la suivante est sautée : ce n'est pas une erreur.
+      var t = document.startViewTransition(afficher);
+      if (t && t.ready) t.ready.catch(function () {});
+    } else afficher();
   }
 
   function afficher() {
     nomsUtilises = {};
+    affichageEnAttente = false;
     dernierAffichage = Date.now();
     var menu = document.getElementById('menu-liens');
     menu.textContent = '';
@@ -494,7 +833,7 @@
       var compte = null;
       if (donnees && r[0] === 'decider' && enAttente().length) compte = enAttente().length;
       if (donnees && r[0] === 'fusions' && donnees.fusions.length) compte = donnees.fusions.length;
-      menu.appendChild(h('button', { type: 'button', 'aria-current': vue === r[0] ? 'page' : null, clic: function () { aller(r[0]); } },
+      menu.appendChild(h('button', { type: 'button', 'aria-current': vue === r[0] ? 'page' : null, clic: function () { decisionOuverte = null; aller(r[0]); } },
         r[1], compte ? h('span', { classe: 'pastille ambre' }, String(compte)) : null));
     });
     var c = document.getElementById('contenu');

@@ -1,5 +1,7 @@
-// Fonctions de lecture des fichiers du dépôt de pilotage.
-// Aucune de ces fonctions ne touche à la page ni au réseau : elles se testent seules.
+// Fonctions de lecture et d'écriture des fichiers du dépôt de pilotage.
+// Aucune de ces fonctions ne touche à la page ni au réseau : elles se testent seules avec Node.
+// Les fonctions d'écriture reçoivent le texte d'un fichier et rendent le nouveau texte :
+// elles ne changent que ce qui doit changer et laissent le reste à l'identique.
 
 (function (racine) {
   'use strict';
@@ -65,6 +67,15 @@
     return String(s).toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '');
   }
 
+  // Garde un texte libre tel qu'écrit (plusieurs lignes, puces comprises).
+  // Un « # » en début de ligne a été protégé à l'écriture par une barre oblique inverse : on la retire.
+  function texteLibre(lignes) {
+    var l = lignes.map(function (x) { return x.replace(/\s+$/, '').replace(/^(\s*)\\#/, '$1#'); });
+    while (l.length && !l[0].trim()) l.shift();
+    while (l.length && !l[l.length - 1].trim()) l.pop();
+    return l.join('\n');
+  }
+
   function estVide(s) {
     var t = sansAccent(s).trim();
     return !t || /^\(vide/.test(t);
@@ -106,15 +117,183 @@
       } else if (cle === 'contexte') d.contexte = paragraphe(p.lignes);
       else if (cle.indexOf('ce que la decision engage') === 0) d.engage = puces(p.lignes).map(texteSimple);
       else if (cle === 'recommandation') d.recommandation = paragraphe(p.lignes);
-      else if (cle.indexOf('reponse') === 0) d.reponse = paragraphe(p.lignes);
-      else if (cle.indexOf('notes') === 0) d.notes = paragraphe(p.lignes);
+      else if (cle.indexOf('reponse') === 0) d.reponse = texteLibre(p.lignes);
+      else if (cle.indexOf('notes') === 0) d.notes = texteLibre(p.lignes);
     });
     if (estVide(d.reponse)) d.reponse = '';
     if (estVide(d.notes)) d.notes = '';
     var m = /option\s+(\d+)/.exec(sansAccent(d.recommandation));
     d.recommandee = m ? Number(m[1]) : null;
-    d.repondue = d.etat.indexOf('repondu') === 0 || !!d.reponse;
+    // En réflexion : Lucas a lu la question et la garde de côté, sans trancher.
+    d.reflexion = /^(en_)?reflexion/.test(sansAccent(d.etat));
+    d.repondue = !d.reflexion && (d.etat.indexOf('repondu') === 0 || !!d.reponse);
     return d;
+  }
+
+  // ---------- Écriture ----------
+
+  function erreur(message, code) {
+    var e = new Error(message);
+    e.code = code;
+    return e;
+  }
+
+  function finDeLigne(md) { return /\r\n/.test(md) ? '\r\n' : '\n'; }
+
+  // Un « # » en début de ligne serait lu comme un titre de section : on le protège.
+  function proteger(ligne) { return ligne.replace(/^(\s*)#/, '$1\\#'); }
+
+  // Remplace le corps d'une section de niveau 2 dont le titre commence par « debut » (sans accent ni majuscule).
+  // Si la section n'existe pas, elle est ajoutée à la fin avec le titre donné.
+  function remplacerSection(lignes, debut, titre, corps) {
+    var i, fin;
+    for (i = 0; i < lignes.length; i++) {
+      var m = /^##\s+(.*)$/.exec(lignes[i]);
+      if (m && sansAccent(texteSimple(m[1])).indexOf(debut) === 0) break;
+    }
+    if (i === lignes.length) {
+      while (lignes.length && !lignes[lignes.length - 1].trim()) lignes.pop();
+      lignes.push('', '## ' + titre, '');
+      Array.prototype.push.apply(lignes, corps);
+      lignes.push('');
+      return;
+    }
+    for (fin = i + 1; fin < lignes.length; fin++) if (/^#{1,2}\s/.test(lignes[fin])) break;
+    var nouveau = [''].concat(corps, ['']);
+    lignes.splice.apply(lignes, [i + 1, fin - i - 1].concat(nouveau));
+  }
+
+  // Écrit la réponse de Lucas dans le fichier d'une question.
+  // r.etat : le nouvel état (repondue, en_reflexion).
+  // r.reponse : le texte de la section « Réponse de Lucas », ou null pour ne pas y toucher.
+  // r.notes : le texte de la section « Notes de Lucas » (vide : « (vide) »).
+  function ecrireReponse(md, r) {
+    var fin = finDeLigne(String(md || ''));
+    var lignes = String(md || '').split(/\r?\n/);
+    var finale = lignes.length > 1 && lignes[lignes.length - 1] === '';
+    if (finale) lignes.pop();
+
+    // 1. L'état, dans les puces de l'en-tête (avant la première section).
+    var premier = lignes.length, derniere = -1, titre = -1, i;
+    for (i = 0; i < lignes.length; i++) if (/^##\s/.test(lignes[i])) { premier = i; break; }
+    var trouve = false;
+    for (i = 0; i < premier; i++) {
+      if (titre < 0 && /^#\s/.test(lignes[i])) titre = i;
+      var m = /^(\s*-\s+)([^:]+)(:\s*)(.*)$/.exec(lignes[i]);
+      if (!m) continue;
+      derniere = i;
+      if (sansAccent(m[2]).trim() === 'etat') { lignes[i] = m[1] + m[2] + m[3] + r.etat; trouve = true; break; }
+    }
+    if (!trouve) {
+      var ou = derniere >= 0 ? derniere + 1 : (titre >= 0 ? titre + 1 : 0);
+      var ajout = ['- État : ' + r.etat];
+      if (derniere < 0) ajout = titre >= 0 ? ['', ajout[0]] : [ajout[0], ''];
+      lignes.splice.apply(lignes, [ou, 0].concat(ajout));
+    }
+
+    // 2. Les deux sections de Lucas.
+    var corps = function (texte, vide) {
+      var l = String(texte || '').split(/\r?\n/).map(function (x) { return proteger(x.replace(/\s+$/, '')); });
+      while (l.length && !l[0].trim()) l.shift();
+      while (l.length && !l[l.length - 1].trim()) l.pop();
+      return l.length ? l : [vide];
+    };
+    if (r.reponse !== null && r.reponse !== undefined) remplacerSection(lignes, 'reponse', 'Réponse de Lucas', corps(r.reponse, '(vide tant que Lucas n\'a pas répondu)'));
+    remplacerSection(lignes, 'notes', 'Notes de Lucas', corps(r.notes, '(vide)'));
+
+    while (lignes.length && !lignes[lignes.length - 1].trim()) lignes.pop();
+    return lignes.join(fin) + fin;
+  }
+
+  function cellulesBrutes(ligne) {
+    return ligne.trim().replace(/^\|/, '').replace(/\|$/, '').split('|');
+  }
+
+  // Change l'état d'une tâche dans le tableau de pilotage/taches.md.
+  // « ancien » est l'état que Lucas voyait : s'il a changé entre-temps, rien n'est écrit.
+  function changerEtatTache(md, nom, ancien, nouveau) {
+    var fin = finDeLigne(String(md || ''));
+    var lignes = String(md || '').split(/\r?\n/);
+    var tableau = [];
+    lignes.forEach(function (l, i) { if (/^\s*\|/.test(l)) tableau.push(i); });
+    if (tableau.length < 2) throw erreur('Le tableau des tâches est introuvable dans pilotage/taches.md.', 'introuvable');
+    var titres = cellulesBrutes(lignes[tableau[0]]).map(function (t) { return sansAccent(t).trim(); });
+    var colTache = titres.indexOf('tache'), colEtat = titres.indexOf('etat');
+    if (colTache < 0 || colEtat < 0) throw erreur('Le tableau des tâches n\'a pas de colonne « Tâche » ou « État ».', 'introuvable');
+    var trouvees = tableau.slice(1).filter(function (i) {
+      return texteSimple(cellulesBrutes(lignes[i])[colTache]) === nom;
+    });
+    if (!trouvees.length) throw erreur('La tâche « ' + nom + ' » n\'est plus dans pilotage/taches.md.', 'introuvable');
+    if (trouvees.length > 1) throw erreur('Plusieurs tâches s\'appellent « ' + nom + ' » : change l\'état directement dans le fichier.', 'ambigu');
+    var i = trouvees[0];
+    var cellules = cellulesBrutes(lignes[i]);
+    var courant = (texteSimple(cellules[colEtat]) || 'a_faire').toLowerCase();
+    if (courant !== ancien) throw erreur('L\'état de la tâche « ' + nom + ' » a changé sur GitHub : il est maintenant « ' + courant + ' ».', 'change');
+    // On ne remplace que la cellule de l'état, en gardant le reste de la ligne tel quel.
+    var morceaux = lignes[i].split('|');
+    var debut = /^\s*$/.test(morceaux[0]) ? 1 : 0;
+    if (morceaux.length <= debut + colEtat) throw erreur('La ligne de la tâche « ' + nom + ' » n\'a pas de cellule d\'état.', 'introuvable');
+    morceaux[debut + colEtat] = ' ' + nouveau + ' ';
+    lignes[i] = morceaux.join('|');
+    return lignes.join(fin);
+  }
+
+  // Lit pilotage/idees.md : une puce par idée, « - AAAA-MM-JJ : texte », suite éventuelle sur des lignes en retrait.
+  function lireIdees(md) {
+    var idees = [], courante = null;
+    String(md || '').split(/\r?\n/).forEach(function (l) {
+      var p = /^-\s+(.*)$/.exec(l);
+      if (p) {
+        var m = /^(\d{4}-\d{2}-\d{2})\s*:\s*([\s\S]*)$/.exec(p[1].trim());
+        courante = { date: m ? m[1] : '', texte: m ? m[2] : p[1].trim() };
+        idees.push(courante);
+      } else if (courante && /^\s+\S/.test(l)) {
+        courante.texte += '\n' + l.trim();
+      } else if (!l.trim()) {
+        // Une ligne vide ne coupe pas l'idée en cours, une ligne non vide sans retrait si.
+      } else {
+        courante = null;
+      }
+    });
+    return idees;
+  }
+
+  var ENTETE_IDEES = ['# Idées', '', 'Les idées notées par Lucas, la plus récente en bas. L\'application de pilotage écrit dans ce fichier.', ''];
+
+  // Ajoute une idée à la fin de pilotage/idees.md. Si le fichier n'existe pas (md vaut null), il est créé.
+  function ajouterIdee(md, date, texte) {
+    var l = String(texte || '').split(/\r?\n/).map(function (x) { return x.trim(); }).filter(Boolean);
+    if (!l.length) throw erreur('L\'idée est vide.', 'vide');
+    var puce = ['- ' + date + ' : ' + l[0]].concat(l.slice(1).map(function (x) { return '  ' + x; }));
+    var vide = md === null || md === undefined || !String(md).trim();
+    var fin = vide ? '\n' : finDeLigne(String(md));
+    var lignes = vide ? ENTETE_IDEES.slice() : String(md).split(/\r?\n/);
+    while (lignes.length && !lignes[lignes.length - 1].trim()) lignes.pop();
+    // Une ligne vide sépare la liste du texte qui précède, sauf si la liste a déjà commencé.
+    var derniere = lignes[lignes.length - 1] || '';
+    if (!/^(-\s|\s+\S)/.test(derniere)) lignes.push('');
+    return lignes.concat(puce).join(fin) + fin;
+  }
+
+  // La date du jour de l'appareil, au format AAAA-MM-JJ.
+  function dateDuJour(d) {
+    var deux = function (n) { return (n < 10 ? '0' : '') + n; };
+    return d.getFullYear() + '-' + deux(d.getMonth() + 1) + '-' + deux(d.getDate());
+  }
+
+  // GitHub transporte le contenu des fichiers en base 64 (du texte codé en lettres et chiffres).
+  // Ces deux fonctions passent d'un texte accentué à ce codage, et inversement.
+  function versBase64(texte) {
+    var octets = new TextEncoder().encode(String(texte)), s = '';
+    for (var i = 0; i < octets.length; i += 8192) s += String.fromCharCode.apply(null, octets.subarray(i, i + 8192));
+    return btoa(s);
+  }
+
+  function depuisBase64(b64) {
+    var s = atob(String(b64 || '').replace(/\s/g, ''));
+    var octets = new Uint8Array(s.length);
+    for (var i = 0; i < s.length; i++) octets[i] = s.charCodeAt(i);
+    return new TextDecoder().decode(octets);
   }
 
   // Dit depuis combien de temps une date est passée, en français.
@@ -130,7 +309,11 @@
     return 'il y a ' + Math.round(h / 24) + ' j';
   }
 
-  var api = { nomEtat: nomEtat, texteSimple: texteSimple, lireTaches: lireTaches, sections: sections, lireDecision: lireDecision, ilYA: ilYA };
+  var api = {
+    nomEtat: nomEtat, texteSimple: texteSimple, lireTaches: lireTaches, sections: sections, lireDecision: lireDecision, ilYA: ilYA,
+    ecrireReponse: ecrireReponse, changerEtatTache: changerEtatTache, lireIdees: lireIdees, ajouterIdee: ajouterIdee,
+    dateDuJour: dateDuJour, versBase64: versBase64, depuisBase64: depuisBase64
+  };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else racine.Pilotage = api;
 })(typeof window !== 'undefined' ? window : this);

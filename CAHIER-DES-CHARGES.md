@@ -23,6 +23,24 @@ Ce qui restera hors de l'application :
 
 Vérifié par Lucas dans son navigateur, sur le vrai dépôt.
 
+### L'écriture dans le dépôt (partie 1, livrée le 6 décembre 2026)
+
+- Répondre à une question : choisir une option, ou « aucune » avec une note, ou la garder en réflexion (état `en_reflexion`, note seule). La réponse s'écrit dans « Réponse de Lucas » et « Notes de Lucas », et l'état passe à `repondue`.
+- Noter une idée, à la fin de `pilotage/idees.md`.
+- Changer l'état d'une tâche dans `pilotage/taches.md` : seule sa cellule change.
+- Accepter une fusion, après une confirmation qui montre la description de la demande. La branche est supprimée si la case reste cochée.
+- Un second jeton, « Jeton d'écriture », limité au dépôt de pilotage, avec Contents et Pull requests en lecture et écriture. Il sait lire aussi : seul, il suffit. Le téléphone a le droit d'écrire.
+- Rien n'est écrasé sans le savoir : l'application envoie l'empreinte de la version lue. Si le fichier a changé, GitHub refuse, l'application relit et le dit.
+
+Décisions de Lucas :
+
+- Une réponse s'écrit sur la branche où se trouve la question. Si la question est sur la branche principale, elle s'écrit là.
+- Une idée et un état de tâche s'écrivent directement sur la branche principale. C'est une exception réservée à Lucas, écrite dans les règles du dépôt de pilotage.
+
+Dans le dépôt de pilotage, préparé sur la branche `application-ecriture` : le script d'état récupère la branche avant d'envoyer, sinon une réponse écrite par l'application bloquerait les envois de la session. Les règles et la commande `/decision` disent quoi faire d'une réponse.
+
+Vérifié dans Chromium face à un faux GitHub, sur ordinateur, sur un téléphone simulé et en thème sombre. Pas encore vérifié avec le vrai GitHub ni sur un vrai téléphone.
+
 ## Les règles à respecter
 
 - Aucune installation et aucune étape de construction : des fichiers servis tels quels par GitHub Pages.
@@ -38,16 +56,7 @@ Vérifié par Lucas dans son navigateur, sur le vrai dépôt.
 
 ### 1. Écrire dans le dépôt
 
-Depuis l'application : répondre à une question (choisir une option, ajouter une note, la garder en réflexion), noter une idée, changer l'état d'une tâche, accepter une fusion.
-
-- Moyen : l'interface de GitHub pour écrire un fichier et pour fusionner. Il faut un second jeton, avec le droit d'écrire le contenu et les demandes de fusion, limité au dépôt de pilotage.
-- La réponse à une question s'écrit dans les sections « Réponse de Lucas » et « Notes de Lucas » de son fichier, et son état passe à `repondue`.
-- Une idée s'ajoute dans un fichier `pilotage/idees.md`, à créer.
-
-À décider avec Lucas avant d'écrire le code :
-
-- Où s'écrit une réponse quand la question est sur la branche d'une session : sur cette branche, ou ailleurs.
-- Si l'application a le droit d'écrire directement sur la branche principale pour une idée ou un état de tâche. Les règles du dépôt de pilotage interdisent la branche principale aux sessions ; ici c'est Lucas lui-même qui écrit.
+Livré : voir « Ce qui existe ». Reste à l'essayer sur le vrai dépôt, avec le vrai jeton d'écriture.
 
 ### 2. Lancer une session par tâche
 
@@ -91,9 +100,11 @@ Le plus lointain. Les sessions du PC n'écrivent pas de fichier d'état. Il faud
 
 - Le script d'état crée un enregistrement par tour sur la branche de la session.
 - L'identifiant de session du fichier d'état n'est pas celui de l'adresse de la session.
-- Une branche fusionnée qui n'est pas supprimée reste affichée dans « Sessions ».
+- Une branche fusionnée qui n'est pas supprimée reste affichée dans « Sessions ». Une fusion acceptée depuis l'application supprime la branche si la case reste cochée.
+- Une question gardée en réflexion n'apparaît plus dans « Aujourd'hui », seulement dans « À décider ».
+- Si l'application et une session modifient la même ligne d'un fichier en même temps, le script d'état annule la fusion et ne peut plus envoyer. La session doit réunir les deux versions à son tour suivant.
 - Si un même fichier existe sur la branche principale et sur une branche, l'application montre celui de la branche principale.
 
 ## Comment vérifier sans navigateur
 
-Les fonctions de `lib.js` se testent seules avec Node. La page entière se teste dans un navigateur simulé (le paquet `jsdom`), face à un faux GitHub : c'est ainsi que les premières versions ont été contrôlées avant d'être vues à l'écran.
+Les fonctions de `lib.js` se testent seules avec Node : `node tests/test-lib.js`. La page entière se teste dans Chromium piloté par Playwright, face à un faux GitHub : `node tests/test-page.js`. Les premières versions avaient été contrôlées dans un navigateur simulé (le paquet `jsdom`). Les essais n'utilisent que des données inventées.
