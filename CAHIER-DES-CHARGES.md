@@ -72,15 +72,25 @@ Livré : voir « Ce qui existe ». Restent deux essais sur le vrai dépôt : ré
 Un bouton « Lancer » sur chaque tâche, avec le choix du modèle et de l'effort.
 
 - Moyen prévu : une tâche planifiée de Claude Code dotée d'un déclencheur par appel HTTP. L'appel reçoit un texte et renvoie l'identifiant et l'adresse de la session créée. Documentation : `https://code.claude.com/docs/en/routines`.
-- Ce déclencheur est en aperçu de recherche, avec une limite par heure. Jamais essayé.
+- Ce déclencheur est en aperçu de recherche. Jamais essayé avec un vrai jeton.
 - Le texte envoyé est traité par Claude comme une donnée. La consigne enregistrée dans la tâche planifiée doit donc dire quoi faire du nom de tâche reçu.
 - L'adresse renvoyée sert au bouton « Ouvrir dans Claude ». Elle est à garder avec l'état de la session.
 
-À vérifier en premier, car cela peut tout changer :
+Vérifié le 10 décembre 2026 dans la documentation (`https://code.claude.com/docs/en/routines` et `https://platform.claude.com/docs/en/api/claude-code/routines-fire`) :
 
-- Qu'un navigateur a le droit d'appeler ce déclencheur depuis une page web. Si ce n'est pas le cas, il faudra un relais.
-- Comment choisir le modèle et l'effort au lancement : par la tâche planifiée, par plusieurs tâches planifiées, ou par la consigne.
-- Le jeton du déclencheur est gardé dans le navigateur. Quiconque l'obtient peut lancer des sessions sur le compte de Lucas.
+- Le déclencheur se crée seulement sur le web, dans `claude.ai/code/routines` : ouvrir la tâche planifiée, ajouter un déclencheur « API », copier l'adresse d'appel, générer le jeton. Le jeton ne s'affiche qu'une fois. « Regenerate » le remplace, « Delete token » supprime le déclencheur. C'est un réglage du compte de Lucas : il le fait lui-même.
+- L'appel : `POST https://api.anthropic.com/v1/claude_code/routines/{identifiant trig_…}/fire`, avec les en-têtes `Authorization: Bearer <jeton>` et `anthropic-version`, et un corps facultatif `{"text": "…"}` (65 536 caractères au plus).
+- Le coût : les sessions lancées consomment l'abonnement Claude, comme une session ouverte à la main. Pas de facturation à part. Au-delà de la limite de l'abonnement, les lancements sont refusés, sauf si les crédits d'usage payants sont activés dans `claude.ai/settings/usage`.
+- Les limites : 30 lancements par heure pour une tâche planifiée, 100 appels par heure pour le compte. Au-delà, l'appel échoue (erreur 429). Aucune limite par jour n'est écrite.
+- Le statut : aperçu de recherche, interface expérimentale qui peut changer.
+- La réponse : `claude_code_session_id` et `claude_code_session_url`, l'adresse de la session à ouvrir. L'appel rend la main dès la session créée. Chaque appel crée une nouvelle session : un appel répété lance deux sessions.
+- Le modèle et l'effort se choisissent dans la tâche planifiée, pas dans l'appel. Le corps ne connaît que `text`. Pour plusieurs choix, il faut une tâche planifiée par couple modèle et effort, chacune avec son jeton.
+- Le texte envoyé arrive dans la session comme une donnée, pas comme une consigne. La consigne enregistrée doit dire quoi en faire.
+- Le jeton ne sert qu'à lancer cette tâche planifiée : il ne lit rien et n'ouvre pas le compte. Mais qui l'obtient peut lancer jusqu'à 30 sessions par heure et user l'abonnement.
+
+Vérifié le 10 décembre 2026 par un appel sans jeton, qui ne peut rien lancer : le serveur refuse la demande préalable du navigateur (`OPTIONS`, réponse 405) et ne renvoie aucune autorisation CORS (la règle qui permet à une page d'un site d'appeler un autre site). **Une page servie par GitHub Pages ne peut donc pas appeler ce déclencheur directement.** Il faut un intermédiaire. Le choix est à faire avec Lucas.
+
+Pas vérifié : l'essai dans un vrai navigateur (bloqué par le réseau de la session de vérification), et les réglages de GitHub Actions (droits du jeton, minutes gratuites), dont la documentation n'était pas joignable.
 
 ### 3. La reprise après une fusion
 
