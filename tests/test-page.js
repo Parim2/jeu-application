@@ -366,6 +366,20 @@ async function capture(page, nom) { if (SORTIE) await page.screenshot({ path: pa
     assert.ok(!g.pulls[3].ferme);
   });
 
+  await essai('une demande bloquée par le navigateur est expliquée en français', async function () {
+    // Le navigateur coupe l'envoi (comme une extension qui bloque) : fetch échoue sans réponse.
+    await page.route(/contents\/pilotage\/taches\.md$/, function (r) { return r.request().method() === 'PUT' ? r.abort('blockedbyclient') : r.fallback(); });
+    await menu(page, 'Tâches');
+    await page.getByLabel('État de la tâche « Ranger l\'atelier »').selectOption('a_faire');
+    await page.waitForSelector('.erreur');
+    var texte = await page.locator('.erreur').textContent();
+    assert.match(texte, /^Aucune réponse de GitHub .* bloqué la demande .* pendant l'envoi/);
+    assert.ok(texte.indexOf('Failed to fetch') < 0);
+    assert.ok(g.branches.main['pilotage/taches.md'].indexOf('| Ranger l\'atelier | fait |') > 0);
+    await page.unroute(/contents\/pilotage\/taches\.md$/);
+    page.erreurs = page.erreurs.filter(function (e) { return !/ERR_BLOCKED_BY_CLIENT/.test(e); });
+  });
+
   await essai('aucune erreur dans la console de la page', async function () {
     assert.deepStrictEqual(page.erreurs, []);
   });

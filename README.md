@@ -66,7 +66,9 @@ Le détail est dans `CAHIER-DES-CHARGES.md` : lancer une session par tâche, la 
 - L'écriture, dans Chromium face à un faux GitHub : répondre, garder en réflexion, noter une idée, changer un état, accepter une fusion, et les refus quand un fichier ou une branche a changé entre-temps. Aussi sur un écran de téléphone simulé et en thème sombre.
 - Les fonctions d'écriture de `lib.js`, sur le modèle de question et le fichier des tâches du vrai dépôt.
 
+- Sur le vrai dépôt, par Lucas : noter une idée (ordinateur et téléphone), changer l'état d'une tâche (téléphone).
+
 ## Ce qui n'a pas été vérifié
 
-- L'écriture avec le vrai GitHub et un vrai jeton.
-- L'affichage sur un vrai téléphone.
+- Sur le vrai dépôt : répondre à une question, accepter une fusion depuis l'application.
+- Changer l'état d'une tâche depuis l'ordinateur de Lucas : la demande y est bloquée, sans doute par le navigateur. Voir « Défauts connus » dans le cahier des charges.

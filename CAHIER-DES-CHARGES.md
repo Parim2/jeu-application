@@ -39,7 +39,14 @@ Décisions de Lucas :
 
 Dans le dépôt de pilotage, préparé sur la branche `application-ecriture` : le script d'état récupère la branche avant d'envoyer, sinon une réponse écrite par l'application bloquerait les envois de la session. Les règles et la commande `/decision` disent quoi faire d'une réponse.
 
-Vérifié dans Chromium face à un faux GitHub, sur ordinateur, sur un téléphone simulé et en thème sombre. Pas encore vérifié avec le vrai GitHub ni sur un vrai téléphone.
+Vérifié dans Chromium face à un faux GitHub, sur ordinateur, sur un téléphone simulé et en thème sombre.
+
+Vérifié par Lucas sur le vrai dépôt :
+
+- Le 6 décembre : noter une idée, depuis l'ordinateur et depuis le téléphone.
+- Le 10 décembre : changer l'état d'une tâche, depuis le téléphone. Seule la case d'état a changé dans `pilotage/taches.md`.
+
+Pas encore vérifié sur le vrai dépôt : répondre à une question (aucune n'attendait), accepter une fusion depuis l'application (les deux premières ont été fusionnées sur GitHub).
 
 ## Les règles à respecter
 
@@ -56,7 +63,7 @@ Vérifié dans Chromium face à un faux GitHub, sur ordinateur, sur un télépho
 
 ### 1. Écrire dans le dépôt
 
-Livré : voir « Ce qui existe ». Reste à l'essayer sur le vrai dépôt, avec le vrai jeton d'écriture.
+Livré : voir « Ce qui existe ». Restent deux essais sur le vrai dépôt : répondre à la première question posée par une session, et accepter la prochaine fusion depuis l'application.
 
 ### 2. Lancer une session par tâche
 
@@ -102,6 +109,7 @@ Le plus lointain. Les sessions du PC n'écrivent pas de fichier d'état. Il faud
 - L'identifiant de session du fichier d'état n'est pas celui de l'adresse de la session.
 - Une branche fusionnée qui n'est pas supprimée reste affichée dans « Sessions ». Une fusion acceptée depuis l'application supprime la branche si la case reste cochée.
 - Une question gardée en réflexion n'apparaît plus dans « Aujourd'hui », seulement dans « À décider ».
+- Sur l'ordinateur de Lucas, changer l'état d'une tâche échoue sans réponse de GitHub, alors que noter une idée passe, et que le même changement passe depuis le téléphone. La cause est probablement dans ce navigateur (une extension ou un antivirus), mais elle n'est pas trouvée. L'application l'explique désormais en français au lieu de « Failed to fetch ».
 - Si l'application et une session modifient la même ligne d'un fichier en même temps, le script d'état annule la fusion et ne peut plus envoyer. La session doit réunir les deux versions à son tour suivant.
 - Si un même fichier existe sur la branche principale et sur une branche, l'application montre celui de la branche principale.
 

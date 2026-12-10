@@ -136,6 +136,13 @@
 
   // cache: 'no-cache' : le navigateur redemande toujours à GitHub si la réponse a changé,
   // pour ne jamais afficher une version gardée en mémoire après une écriture.
+  // Quand fetch échoue sans réponse, le navigateur ne dit que « Failed to fetch ».
+  // On le remplace par une explication en français.
+  var SANS_REPONSE = 'Aucune réponse de GitHub : la connexion a pu être coupée, ou ce navigateur a bloqué la demande (une extension, un bloqueur de publicités ou un antivirus).';
+  function sansReponse(suite) {
+    return function () { throw erreurCode(SANS_REPONSE + (suite ? ' ' + suite : ''), 'reseau'); };
+  }
+
   function appel(chemin, brut) {
     return fetch('https://api.github.com' + chemin, {
       cache: 'no-cache',
@@ -144,7 +151,7 @@
         'Authorization': 'Bearer ' + jetonLecture(),
         'X-GitHub-Api-Version': '2022-11-28'
       }
-    }).then(function (r) {
+    }).then(null, sansReponse()).then(function (r) {
       if (r.status === 404) return null;
       if (r.status === 401) throw new Error('Le jeton est refusé ou expiré. Vérifie-le dans les réglages.');
       if (r.status === 403) throw new Error('GitHub refuse l\'accès : le jeton n\'a pas les droits nécessaires, ou la limite d\'appels est atteinte.');
@@ -184,7 +191,9 @@
         'Content-Type': 'application/json'
       },
       body: corps ? JSON.stringify(corps) : undefined
-    }).then(function (r) {
+    }).then(null, sansReponse(methode === 'GET'
+      ? 'C\'était pendant la lecture : rien n\'a été écrit.'
+      : 'C\'était pendant l\'envoi : la page va être relue, vérifie si le changement est passé.')).then(function (r) {
       if (r.status === 404 && absentPermis) return null;
       if (r.ok) return r.status === 204 ? null : r.json();
       return r.json().catch(function () { return {}; }).then(function (j) {
