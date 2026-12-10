@@ -16,27 +16,60 @@
     return String(s || '').replace(/\*\*/g, '').replace(/`/g, '').trim();
   }
 
-  // Lit le tableau de pilotage/taches.md. Les colonnes sont repérées par leur titre.
-  function lireTaches(md) {
+  // Lit le premier tableau d'un fichier markdown. Rend une ligne par objet,
+  // avec pour clés les titres des colonnes, en minuscules et sans accent.
+  function lireTableau(md) {
     var lignes = String(md || '').split(/\r?\n/).filter(function (l) { return /^\s*\|/.test(l); });
     if (lignes.length < 2) return [];
     var cellules = function (l) {
       return l.trim().replace(/^\|/, '').replace(/\|$/, '').split('|').map(function (c) { return c.trim(); });
     };
     var titres = cellules(lignes[0]).map(function (t) {
-      return t.toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '');
+      return t.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
     });
-    var taches = [];
+    var rangs = [];
     for (var i = 1; i < lignes.length; i++) {
       var c = cellules(lignes[i]);
       if (c.every(function (x) { return /^:?-+:?$/.test(x) || x === ''; })) continue;
       var t = {};
       titres.forEach(function (titre, k) { t[titre] = texteSimple(c[k]); });
-      if (!t.tache) continue;
-      t.etat = (t.etat || 'a_faire').toLowerCase();
-      taches.push(t);
+      rangs.push(t);
     }
-    return taches;
+    return rangs;
+  }
+
+  // Lit le tableau de pilotage/taches.md. Les colonnes sont repérées par leur titre.
+  function lireTaches(md) {
+    return lireTableau(md).filter(function (t) { return t.tache; }).map(function (t) {
+      t.etat = (t.etat || 'a_faire').toLowerCase();
+      return t;
+    });
+  }
+
+  // Lit pilotage/profils.md : un profil par ligne (modèle et effort d'une tâche planifiée Claude).
+  // Un profil est « prêt » quand l'identifiant de son déclencheur est écrit.
+  function lireProfils(md) {
+    return lireTableau(md).filter(function (p) { return /^[a-z0-9-]+$/.test(p.profil || ''); }).map(function (p) {
+      return { profil: p.profil, modele: p.modele || '', effort: p.effort || '', usage: p.usage || '', pret: /^trig_[A-Za-z0-9]+$/.test(p.declencheur || '') };
+    });
+  }
+
+  // Lit pilotage/lancements.md, écrit par le programme GitHub « Lancer une session ».
+  // L'adresse de session n'est gardée que si elle mène à claude.ai.
+  function lireLancements(md) {
+    return lireTableau(md).filter(function (l) { return l.tache; }).map(function (l) {
+      var adresse = /^https:\/\/claude\.ai\/[A-Za-z0-9_\/\-?=&.]+$/.test(l.session || '') ? l.session : '';
+      return { date: l.date || '', tache: l.tache, profil: l.profil || '', resultat: l.resultat || '', reussi: l.resultat === 'lancee' && !!adresse, adresse: adresse, demande: l.demande || '' };
+    });
+  }
+
+  // Le dernier lancement d'une tâche (le fichier est dans l'ordre : le plus récent en bas).
+  // reussiSeulement : le dernier qui a réussi, pour garder « Ouvrir dans Claude » après un échec.
+  function dernierLancement(lancements, tache, reussiSeulement) {
+    for (var i = lancements.length - 1; i >= 0; i--) {
+      if (lancements[i].tache === tache && (!reussiSeulement || lancements[i].reussi)) return lancements[i];
+    }
+    return null;
   }
 
   // Découpe un fichier markdown en sections de niveau 2.
@@ -310,7 +343,8 @@
   }
 
   var api = {
-    nomEtat: nomEtat, texteSimple: texteSimple, lireTaches: lireTaches, sections: sections, lireDecision: lireDecision, ilYA: ilYA,
+    nomEtat: nomEtat, texteSimple: texteSimple, lireTableau: lireTableau, lireTaches: lireTaches, lireProfils: lireProfils,
+    lireLancements: lireLancements, dernierLancement: dernierLancement, sections: sections, lireDecision: lireDecision, ilYA: ilYA,
     ecrireReponse: ecrireReponse, changerEtatTache: changerEtatTache, lireIdees: lireIdees, ajouterIdee: ajouterIdee,
     dateDuJour: dateDuJour, versBase64: versBase64, depuisBase64: depuisBase64
   };

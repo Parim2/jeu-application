@@ -6,6 +6,8 @@
 
 On construit tout d'abord, et on teste ensuite. Chaque partie doit être écrite pour marcher du premier coup : pas de version à moitié faite, et tout ce qui n'a pas pu être vérifié est dit clairement.
 
+Le 10 décembre 2026 : tout repose sur les abonnements Claude de Lucas. Pas d'API Claude facturée à part, pas de Managed Agents (des agents hébergés par Anthropic et facturés à l'usage), pas de relais payant (un petit serveur intermédiaire loué pour faire passer les appels). Pour la partie 2, le bouton « Lancer » crée une session, et « Ouvrir dans Claude » l'ouvre dans sa propre fenêtre de navigateur, que Lucas range où il veut, par exemple sur le second écran. La conversation avec la session ne se fait pas dans un module de l'application.
+
 ## Le but
 
 À terme, Lucas fait tout depuis l'application, ou le maximum faisable : voir, décider, noter, lancer le travail, accepter une fusion. Sur un écran, sur deux écrans, et en partie sur le téléphone. PC allumé ou non.
@@ -67,18 +69,55 @@ Livré : voir « Ce qui existe ». Restent deux essais sur le vrai dépôt : ré
 
 ### 2. Lancer une session par tâche
 
-Un bouton « Lancer » sur chaque tâche, avec le choix du modèle et de l'effort.
+Construit le 10 décembre 2026, pas encore essayé avec le vrai GitHub ni le vrai Claude.
 
-- Moyen prévu : une tâche planifiée de Claude Code dotée d'un déclencheur par appel HTTP. L'appel reçoit un texte et renvoie l'identifiant et l'adresse de la session créée. Documentation : `https://code.claude.com/docs/en/routines`.
-- Ce déclencheur est en aperçu de recherche, avec une limite par heure. Jamais essayé.
-- Le texte envoyé est traité par Claude comme une donnée. La consigne enregistrée dans la tâche planifiée doit donc dire quoi faire du nom de tâche reçu.
-- L'adresse renvoyée sert au bouton « Ouvrir dans Claude ». Elle est à garder avec l'état de la session.
+Décisions de Lucas du 10 décembre 2026 :
 
-À vérifier en premier, car cela peut tout changer :
+- Passer par GitHub Actions (des programmes que GitHub exécute lui-même dans un dépôt), puisque la page ne peut pas appeler Claude directement (voir plus bas).
+- L'application démarre le programme par un appel direct à GitHub. Le jeton d'écriture reçoit pour cela le droit Actions en écriture.
+- L'adresse de chaque session lancée s'écrit dans un fichier du dépôt de pilotage, sur la branche principale.
+- Huit profils : Sonnet, Opus, Haiku et Fable, chacun en effort moyen et en effort élevé. Un profil est une tâche planifiée Claude avec son jeton.
 
-- Qu'un navigateur a le droit d'appeler ce déclencheur depuis une page web. Si ce n'est pas le cas, il faudra un relais.
-- Comment choisir le modèle et l'effort au lancement : par la tâche planifiée, par plusieurs tâches planifiées, ou par la consigne.
-- Le jeton du déclencheur est gardé dans le navigateur. Quiconque l'obtient peut lancer des sessions sur le compte de Lucas.
+Comment ça marche :
+
+1. Sur une tâche qui n'est pas faite, « Lancer… » propose les profils de `pilotage/profils.md`. Un profil sans identifiant de déclencheur est grisé.
+2. « Lancer la session » démarre le programme `.github/workflows/lancer-session.yml` du dépôt de pilotage, avec le nom de la tâche, le profil et un repère.
+3. Le programme vérifie la tâche et le profil, puis appelle le déclencheur du profil avec le jeton rangé dans le secret GitHub `CLAUDE_<PROFIL>`. Il n'essaie jamais deux fois : un second appel lancerait une seconde session.
+4. Il ajoute une ligne à `pilotage/lancements.md` sur la branche principale : réussite avec l'adresse de la session, ou échec avec sa raison.
+5. L'application voit le changement à sa vérification suivante. Sur la tâche apparaît « Ouvrir dans Claude », qui ouvre la session dans sa propre fenêtre. Après un échec, le lien de la dernière session réussie reste.
+
+La consigne enregistrée dans chaque tâche planifiée est dans `pilotage/consigne-lancement.md` : elle dit quoi faire du nom de tâche reçu, qui arrive comme une donnée.
+
+À faire par Lucas avant le premier essai, dans l'ordre :
+
+1. Accepter les deux fusions : celle du dépôt de pilotage (branche `application-lancement`) et celle de ce dépôt. Le programme doit être sur la branche principale pour démarrer.
+2. Vérifier que les crédits d'usage payants sont désactivés dans `claude.ai/settings/usage`, et regarder les minutes gratuites de GitHub Actions dans les réglages de facturation de GitHub.
+3. Ajouter le droit Actions en lecture et écriture au jeton d'écriture (voir `README.md`).
+4. Pour un premier profil seulement : créer la tâche planifiée, son déclencheur « API », copier son jeton dans le secret GitHub du dépôt de pilotage (Settings, Secrets and variables, Actions), et écrire l'identifiant `trig_…` dans `pilotage/profils.md`.
+5. Lancer une tâche simple, puis ouvrir la session.
+
+Vérifié le 10 décembre 2026 dans la documentation (`https://code.claude.com/docs/en/routines` et `https://platform.claude.com/docs/en/api/claude-code/routines-fire`) :
+
+- Le déclencheur se crée seulement sur le web, dans `claude.ai/code/routines` : ouvrir la tâche planifiée, ajouter un déclencheur « API », copier l'adresse d'appel, générer le jeton. Le jeton ne s'affiche qu'une fois. « Regenerate » le remplace, « Delete token » supprime le déclencheur. C'est un réglage du compte de Lucas : il le fait lui-même.
+- L'appel : `POST https://api.anthropic.com/v1/claude_code/routines/{identifiant trig_…}/fire`, avec les en-têtes `Authorization: Bearer <jeton>` et `anthropic-version`, et un corps facultatif `{"text": "…"}` (65 536 caractères au plus).
+- Le coût : les sessions lancées consomment l'abonnement Claude, comme une session ouverte à la main. Pas de facturation à part. Au-delà de la limite de l'abonnement, les lancements sont refusés, sauf si les crédits d'usage payants sont activés dans `claude.ai/settings/usage`.
+- Les limites : 30 lancements par heure pour une tâche planifiée, 100 appels par heure pour le compte. Au-delà, l'appel échoue (erreur 429). Aucune limite par jour n'est écrite.
+- Le statut : aperçu de recherche, interface expérimentale qui peut changer.
+- La réponse : `claude_code_session_id` et `claude_code_session_url`, l'adresse de la session à ouvrir. L'appel rend la main dès la session créée. Chaque appel crée une nouvelle session : un appel répété lance deux sessions.
+- Le modèle et l'effort se choisissent dans la tâche planifiée, pas dans l'appel. Le corps ne connaît que `text`. Pour plusieurs choix, il faut une tâche planifiée par couple modèle et effort, chacune avec son jeton.
+- Le texte envoyé arrive dans la session comme une donnée, pas comme une consigne. La consigne enregistrée doit dire quoi en faire.
+- Le jeton ne sert qu'à lancer cette tâche planifiée : il ne lit rien et n'ouvre pas le compte. Mais qui l'obtient peut lancer jusqu'à 30 sessions par heure et user l'abonnement.
+
+Vérifié le 10 décembre 2026 par un appel sans jeton, qui ne peut rien lancer : le serveur refuse la demande préalable du navigateur (`OPTIONS`, réponse 405) et ne renvoie aucune autorisation CORS (la règle qui permet à une page d'un site d'appeler un autre site). **Une page servie par GitHub Pages ne peut donc pas appeler ce déclencheur directement.** D'où le passage par GitHub Actions.
+
+Vérifié face à des faux : l'application dans Chromium face à un faux GitHub (choix du profil, envoi, « Ouvrir dans Claude », refus, échec, téléphone), et le script du programme face à un faux serveur Claude et un faux dépôt Git (sept cas).
+
+Pas vérifié :
+
+- L'appel direct au déclencheur depuis un vrai navigateur (bloqué par le réseau de la session de vérification).
+- La documentation de GitHub, qui n'était pas joignable : le nom exact du droit du jeton pour démarrer un programme (Actions en écriture, d'après l'usage connu), les minutes gratuites, et le choix d'un secret par son nom calculé (`secrets[...]`).
+- Le CORS de GitHub pour cet appel. Il est déduit, pas vérifié : l'application écrit déjà vers la même adresse depuis le navigateur.
+- Qu'une tâche planifiée puisse n'avoir qu'un déclencheur « API », sans horaire. Que Haiku propose un réglage d'effort. Que Fable ne demande pas de crédits d'usage payants sur l'abonnement de Lucas.
 
 ### 3. La reprise après une fusion
 
@@ -109,9 +148,12 @@ Le plus lointain. Les sessions du PC n'écrivent pas de fichier d'état. Il faud
 - L'identifiant de session du fichier d'état n'est pas celui de l'adresse de la session.
 - Une branche fusionnée qui n'est pas supprimée reste affichée dans « Sessions ». Une fusion acceptée depuis l'application supprime la branche si la case reste cochée.
 - Une question gardée en réflexion n'apparaît plus dans « Aujourd'hui », seulement dans « À décider ».
-- Sur l'ordinateur de Lucas, changer l'état d'une tâche échoue sans réponse de GitHub, alors que noter une idée passe, et que le même changement passe depuis le téléphone. La cause est probablement dans ce navigateur (une extension ou un antivirus), mais elle n'est pas trouvée. L'application l'explique désormais en français au lieu de « Failed to fetch ».
 - Si l'application et une session modifient la même ligne d'un fichier en même temps, le script d'état annule la fusion et ne peut plus envoyer. La session doit réunir les deux versions à son tour suivant.
 - Si un même fichier existe sur la branche principale et sur une branche, l'application montre celui de la branche principale.
+
+### Résolus
+
+- Sur l'ordinateur de Lucas, changer l'état d'une tâche échouait sans réponse de GitHub, alors que noter une idée passait, et que le même changement passait depuis le téléphone. La cause était le bloqueur de publicité d'Opera GX, qui coupait l'appel. Lucas l'a désactivé pour le site de l'application le 10 décembre 2026. L'application garde son explication en français du message d'échec (au lieu de « Failed to fetch ») : elle reste utile si un autre bloqueur coupe un appel.
 
 ## Comment vérifier sans navigateur
 

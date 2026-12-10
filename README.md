@@ -12,6 +12,7 @@ Ce dépôt ne contient que le code de l'application. Les données du projet rest
   - une idée, à la fin de `pilotage/idees.md`, sur la branche principale ;
   - l'état d'une tâche, dans `pilotage/taches.md`, sur la branche principale ;
   - l'acceptation d'une fusion, après une confirmation à chaque fois, avec la suppression de la branche si la case reste cochée.
+- Avec le même jeton, elle lance une session Claude pour une tâche : « Lancer… », choix du profil (modèle et effort), puis « Lancer la session ». Elle démarre le programme GitHub « Lancer une session » du dépôt de pilotage, qui appelle Claude. Le jeton de Claude reste dans un secret GitHub et ne passe jamais par le navigateur. Quand la session est créée, « Ouvrir dans Claude » l'ouvre dans sa propre fenêtre.
 - Elle n'écrase jamais un fichier changé entre-temps : elle envoie à GitHub l'empreinte de la version lue, et GitHub refuse si le fichier a bougé.
 - Les jetons sont gardés dans le navigateur de chaque appareil, et ne sont envoyés qu'à `api.github.com`.
 - L'état d'une session arrive à chaque fin de tour, pas en direct.
@@ -23,7 +24,7 @@ Ce dépôt ne contient que le code de l'application. Les données du projet rest
 
 1. Sur GitHub : photo du profil, Settings, Developer settings, Personal access tokens, Fine-grained tokens, Generate new token.
 2. Resource owner : `Parim2`. Repository access : Only select repositories, puis `jeu-conception-pilotage` seulement.
-3. Permissions, Repository permissions : Contents en Read and write, Pull requests en Read and write. Metadata en lecture s'ajoute tout seul.
+3. Permissions, Repository permissions : Contents en Read and write, Pull requests en Read and write, Actions en Read and write (pour lancer une session). Metadata en lecture s'ajoute tout seul. Un jeton déjà créé se modifie au même endroit, sans changer sa valeur.
 4. Generate token, puis copie-le.
 5. Dans l'application, Réglages, champ « Jeton d'écriture », puis « Enregistrer et charger ». Le jeton de lecture devient facultatif : celui-ci sait lire aussi.
 
@@ -55,10 +56,12 @@ Aucune installation, aucune étape de construction : GitHub Pages sert les fichi
 | `pilotage/passations/*.md` (toutes les branches) | Passations |
 | `pilotage/lecons/*.md` (branche principale) | Leçons |
 | `pilotage/idees.md` (branche principale) | Idées |
+| `pilotage/profils.md` (branche principale) | Les profils proposés par « Lancer… » |
+| `pilotage/lancements.md` (branche principale) | « Ouvrir dans Claude », ou l'échec d'un lancement, sur chaque tâche |
 
 ## La suite prévue
 
-Le détail est dans `CAHIER-DES-CHARGES.md` : lancer une session par tâche, la reprise après une fusion, les modules et les dispositions, les sessions du PC.
+Le détail est dans `CAHIER-DES-CHARGES.md` : la reprise après une fusion, les modules et les dispositions, les sessions du PC.
 
 ## Ce qui a été vérifié
 
@@ -68,7 +71,9 @@ Le détail est dans `CAHIER-DES-CHARGES.md` : lancer une session par tâche, la 
 
 - Sur le vrai dépôt, par Lucas : noter une idée (ordinateur et téléphone), changer l'état d'une tâche (téléphone).
 
+- Le lancement d'une session, dans Chromium face à un faux GitHub : le choix du profil, la demande envoyée à GitHub Actions, « Ouvrir dans Claude », un refus de GitHub, un échec écrit par le programme. Aussi sur un téléphone simulé.
+
 ## Ce qui n'a pas été vérifié
 
 - Sur le vrai dépôt : répondre à une question, accepter une fusion depuis l'application.
-- Changer l'état d'une tâche depuis l'ordinateur de Lucas : la demande y est bloquée, sans doute par le navigateur. Voir « Défauts connus » dans le cahier des charges.
+- Le lancement d'une session avec le vrai GitHub et le vrai Claude : jamais essayé.

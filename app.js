@@ -1,6 +1,7 @@
 // Atelier : application de pilotage.
 // Elle lit le dépôt de pilotage sur GitHub. Avec un jeton d'écriture, elle y écrit aussi :
 // réponses aux questions, idées, états des tâches, fusions acceptées par Lucas.
+// Elle lance aussi une session Claude pour une tâche, par le programme GitHub « Lancer une session ».
 
 (function () {
   'use strict';
@@ -29,6 +30,14 @@
   var retours = {};                // clé d'action -> { texte, type: 'ok' | 'erreur' }
   var fusionOuverte = null;        // numéro de la fusion dont on affiche la confirmation
   var supprimerBranche = true;
+
+  // Lancement d'une session : la tâche dont le choix du profil est ouvert, le profil choisi,
+  // et les lancements demandés dont le résultat n'est pas encore arrivé dans pilotage/lancements.md.
+  var lancementOuvert = null;
+  var profilChoisi = '';
+  var lancementsDemandes = {};     // nom de tâche -> { demande, a }
+  var ATTENTE_LANCEMENT = 5 * 60 * 1000;
+  var PROGRAMME = 'lancer-session.yml';
 
   var RUBRIQUES = [
     ['aujourdhui', 'Aujourd\'hui'], ['taches', 'Tâches'], ['decider', 'À décider'], ['idees', 'Idées'],
@@ -205,7 +214,9 @@
           409: 'Le fichier a changé sur GitHub pendant l\'écriture.',
           422: 'GitHub a refusé la demande.'
         };
-        throw erreurCode((textes[r.status] || 'GitHub a répondu par une erreur ' + r.status + '.') + detail, r.status === 409 ? 'conflit' : 'http', r.status);
+        var err = erreurCode((textes[r.status] || 'GitHub a répondu par une erreur ' + r.status + '.') + detail, r.status === 409 ? 'conflit' : 'http', r.status);
+        err.detail = detail;
+        throw err;
       });
     });
   }
@@ -371,6 +382,38 @@
     });
   }
 
+  // Lancer une session : l'application démarre le programme GitHub « Lancer une session » du dépôt de pilotage.
+  // C'est lui qui appelle Claude, avec un jeton gardé dans un secret GitHub : ce jeton ne passe jamais par le navigateur.
+  // Le résultat arrive ensuite dans pilotage/lancements.md, que la veille relit.
+  function lancer(t, profil) {
+    var cle = 'lancement';
+    if (!profil) { retour(cle, 'Choisis un profil.', 'erreur'); afficher(); return; }
+    var demande = Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
+    envois['lancer:' + t.tache] = true; delete retours[cle]; afficher();
+    ecrire('POST', racineApi() + '/actions/workflows/' + PROGRAMME + '/dispatches',
+      { ref: BRANCHE_PRINCIPALE, inputs: { tache: t.tache, profil: profil, demande: demande } }).then(function () {
+      lancementsDemandes[t.tache] = { demande: demande, a: Date.now() };
+      lancementOuvert = null;
+      retour(cle, 'Lancement demandé pour « ' + t.tache + ' », profil « ' + profil + ' ». Le bouton « Ouvrir dans Claude » apparaîtra sur la tâche, en général en moins d\'une minute.', 'ok');
+    }).catch(function (e) {
+      var texte = e.message || 'La demande de lancement a échoué.';
+      if (e.status === 403 || e.status === 404) {
+        texte = 'GitHub refuse de démarrer le programme « Lancer une session » : le jeton d\'écriture n\'a pas le droit Actions en écriture, ou le fichier .github/workflows/' + PROGRAMME + ' n\'est pas sur la branche principale.' + (e.detail || '');
+      } else if (e.status === 422) {
+        texte = 'GitHub refuse la demande de lancement : le programme ne connaît peut-être pas ces réglages.' + (e.detail || '');
+      }
+      retour(cle, texte, 'erreur');
+    }).then(function () {
+      delete envois['lancer:' + t.tache];
+      afficher();
+    });
+  }
+
+  // Ouvre la session dans sa propre fenêtre, que Lucas range où il veut. Sur un téléphone, c'est un onglet.
+  function ouvrirDansClaude(adresse) {
+    window.open(adresse, '_blank', 'noopener,popup,width=1200,height=900');
+  }
+
   // ---------- Chargement ----------
 
   // Résume l'état du dépôt en une ligne : la tête de chaque branche et chaque fusion ouverte.
@@ -387,7 +430,7 @@
     enCours = true;
     if (!silencieux) { erreur = ''; afficher(); }
 
-    var d = { taches: [], decisions: [], idees: [], sessions: [], fusions: [], passations: [], lecons: [], derniere: null, a: Date.now() };
+    var d = { taches: [], decisions: [], idees: [], sessions: [], fusions: [], passations: [], lecons: [], profils: [], lancements: [], derniere: null, a: Date.now() };
     var decisions = {}, passations = {}, contenus = {};
 
     function parBranche(b) {
@@ -427,7 +470,9 @@
       fichier('pilotage/taches.md', BRANCHE_PRINCIPALE),
       appel(racineApi() + '/pulls?state=open&per_page=50', false),
       dossier('pilotage/lecons', BRANCHE_PRINCIPALE),
-      fichier('pilotage/idees.md', BRANCHE_PRINCIPALE)
+      fichier('pilotage/idees.md', BRANCHE_PRINCIPALE),
+      fichier('pilotage/profils.md', BRANCHE_PRINCIPALE),
+      fichier('pilotage/lancements.md', BRANCHE_PRINCIPALE)
     ]).then(function (r) {
       if (r[0] === null) throw new Error('Dépôt introuvable. Vérifie son nom et les droits du jeton dans les réglages.');
       var branches = r[0].map(function (b) { return b.name; });
@@ -442,6 +487,13 @@
         };
       });
       d.idees = P.lireIdees(r[4] || '');
+      d.profils = P.lireProfils(r[5] || '');
+      d.lancements = P.lireLancements(r[6] || '');
+      // Un lancement demandé dont la ligne est arrivée n'est plus en attente.
+      Object.keys(lancementsDemandes).forEach(function (tache) {
+        var x = lancementsDemandes[tache];
+        if (d.lancements.some(function (l) { return l.demande === x.demande; })) delete lancementsDemandes[tache];
+      });
       d.lecons = notes(r[3]).map(function (f) { return { nom: f.name, url: f.html_url }; });
       // La branche principale d'abord, puis les autres.
       return parBranche(BRANCHE_PRINCIPALE).then(function () {
@@ -578,9 +630,55 @@
         h('h3', {}, e[1] + ' · ' + liste.length),
         liste.length ? liste.map(function (t) {
           return h('div', { classe: 'tache', style: glisse('t', t.tache) }, t.tache, t.qui ? h('div', { classe: 'qui' }, t.qui) : null,
-            peutEcrire() ? choixEtat(t) : null);
+            peutEcrire() ? choixEtat(t) : null, blocLancement(t));
         }) : h('p', { classe: 'vide' }, 'Rien'));
     }));
+  }
+
+  // Sous chaque tâche : le dernier lancement (« Ouvrir dans Claude » ou l'échec), et le bouton « Lancer… ».
+  function blocLancement(t) {
+    var dernier = P.dernierLancement(donnees.lancements, t.tache);
+    var reussi = P.dernierLancement(donnees.lancements, t.tache, true);
+    var demande = lancementsDemandes[t.tache];
+    var envoi = !!envois['lancer:' + t.tache];
+    var parties = [];
+    if (demande && Date.now() - demande.a < ATTENTE_LANCEMENT) {
+      parties.push(h('div', { classe: 'detail' }, h('span', { classe: 'pastille ambre' }, 'Lancement…')));
+    } else if (demande) {
+      parties.push(h('div', { classe: 'detail' }, 'Pas encore de nouvelles du lancement. ',
+        lienExterne('https://github.com/' + reglages.proprietaire + '/' + reglages.depot + '/actions/workflows/' + PROGRAMME, 'Voir sur GitHub', 'lien')));
+    }
+    if (dernier && !dernier.reussi) {
+      parties.push(h('div', { classe: 'detail' }, h('span', { classe: 'pastille rouge' }, 'Échec du lancement'), ' ', dernier.resultat.replace(/^echec\s*:\s*/, '')));
+    }
+    if (reussi) {
+      parties.push(h('div', { classe: 'detail' }, 'Session lancée ' + (P.ilYA(reussi.date) || '') + ' · ' + reussi.profil));
+      parties.push(h('a', { classe: 'bouton plein petit', href: reussi.adresse, target: '_blank', rel: 'noopener',
+        clic: function (ev) { ev.preventDefault(); ouvrirDansClaude(reussi.adresse); } }, 'Ouvrir dans Claude'));
+    }
+    if (peutEcrire() && t.etat !== 'fait' && donnees.profils.length) {
+      if (lancementOuvert !== t.tache) {
+        parties.push(h('button', { classe: 'bouton petit', type: 'button', disabled: envoi, clic: function () {
+          lancementOuvert = t.tache; delete retours.lancement;
+          var prets = donnees.profils.filter(function (p) { return p.pret; });
+          profilChoisi = prets.length ? prets[0].profil : '';
+          afficher();
+        } }, 'Lancer…'));
+      } else {
+        parties.push(h('div', { classe: 'confirmation lancement' },
+          h('label', { for: 'profil-lancement' }, 'Profil (modèle et effort)'),
+          h('select', { id: 'profil-lancement', classe: 'choix-etat', disabled: envoi, 'sur:change': function (ev) { profilChoisi = ev.target.value; } },
+            donnees.profils.map(function (p) {
+              return h('option', { value: p.profil, selected: p.profil === profilChoisi, disabled: !p.pret },
+                p.modele + ', effort ' + p.effort + (p.usage ? ' · ' + p.usage : '') + (p.pret ? '' : ' (pas prêt)'));
+            })),
+          h('p', { classe: 'discret' }, 'Chaque lancement crée une nouvelle session, qui consomme ton abonnement Claude.'),
+          h('div', { classe: 'rangee' },
+            h('button', { classe: 'bouton plein petit', type: 'button', disabled: envoi || !profilChoisi, clic: function () { lancer(t, profilChoisi); } }, envoi ? 'Envoi…' : 'Lancer la session'),
+            h('button', { classe: 'bouton petit', type: 'button', disabled: envoi, clic: function () { lancementOuvert = null; afficher(); } }, 'Annuler'))));
+      }
+    }
+    return parties.length ? h('div', { classe: 'bloc-lancement' }, parties) : null;
   }
 
   // La liste déroulante qui change l'état d'une tâche. Le choix s'écrit aussitôt dans pilotage/taches.md.
@@ -594,7 +692,7 @@
   }
 
   function carteTaches(titre) {
-    return carte(titre, '', donnees.taches.length ? [blocRetour('taches'), tableauTaches()] : null, 'Le fichier pilotage/taches.md est vide ou introuvable.');
+    return carte(titre, '', donnees.taches.length ? [blocRetour('taches'), blocRetour('lancement'), tableauTaches()] : null, 'Le fichier pilotage/taches.md est vide ou introuvable.');
   }
 
   // Affiche un texte markdown simple : titres, listes, paragraphes.
@@ -751,7 +849,7 @@
         champ('r-proprietaire', 'Compte GitHub', reglages.proprietaire),
         champ('r-depot', 'Dépôt de pilotage', reglages.depot),
         champ('r-jeton', 'Jeton de lecture (facultatif avec un jeton d\'écriture)', reglages.jeton, 'password', 'Un jeton « fine-grained », limité à ce seul dépôt, avec les droits Contents et Pull requests en lecture seule.'),
-        champ('r-jeton-ecriture', 'Jeton d\'écriture', reglages.jetonEcriture, 'password', 'Un jeton « fine-grained », limité à ce seul dépôt, avec les droits Contents et Pull requests en lecture et écriture. Il sert à répondre, noter une idée, changer l\'état d\'une tâche et accepter une fusion. Il sait aussi lire : seul, il suffit.'),
+        champ('r-jeton-ecriture', 'Jeton d\'écriture', reglages.jetonEcriture, 'password', 'Un jeton « fine-grained », limité à ce seul dépôt, avec les droits Contents, Pull requests et Actions en lecture et écriture. Il sert à répondre, noter une idée, changer l\'état d\'une tâche, accepter une fusion et lancer une session. Il sait aussi lire : seul, il suffit.'),
         h('div', { classe: 'rangee' },
           h('button', { classe: 'bouton plein', type: 'button', clic: function () {
             reglages.proprietaire = lire('r-proprietaire'); reglages.depot = lire('r-depot'); reglages.jeton = lire('r-jeton'); reglages.jetonEcriture = lire('r-jeton-ecriture');
@@ -783,6 +881,7 @@
           h('li', {}, 'Elle lit le dépôt sur GitHub. Avec un jeton d\'écriture, elle y écrit tes réponses, tes idées, les états des tâches, et les fusions que tu acceptes.'),
           h('li', {}, 'Une réponse s\'écrit sur la branche où se trouve la question. Une idée et un état de tâche s\'écrivent directement sur la branche principale.'),
           h('li', {}, 'Elle n\'écrase jamais un fichier changé entre-temps : GitHub refuse, et elle te le dit.'),
+          h('li', {}, '« Lancer… » sur une tâche démarre le programme GitHub « Lancer une session » du dépôt de pilotage, qui crée la session sur ton abonnement Claude. « Ouvrir dans Claude » l\'ouvre ensuite dans sa propre fenêtre.'),
           h('li', {}, 'Les jetons restent dans ce navigateur et ne sont envoyés qu\'à api.github.com.'),
           h('li', {}, 'L\'état d\'une session arrive à chaque fin de tour, pas en direct.'),
           h('li', {}, 'Elle vérifie GitHub toutes les 20 secondes tant que la page est visible, et se met à jour seule quand quelque chose a bougé.'),
@@ -812,7 +911,7 @@
 
   function aller(v) {
     if (v !== 'decider') decisionOuverte = null;
-    retours = {}; fusionOuverte = null;
+    retours = {}; fusionOuverte = null; lancementOuvert = null;
     vue = v; afficher();
     var c = document.getElementById('contenu');
     c.focus(); window.scrollTo(0, 0);
