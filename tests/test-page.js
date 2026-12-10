@@ -29,8 +29,17 @@ var TACHES = ['# Tâches', '', '| Tâche | État | Qui | Produit | Preuve |', '|
   '| Huiler la charnière | en_cours | Lucas | | |',
   '| Ranger l\'atelier | fait | | | |', ''].join('\n');
 
+var PROFILS = ['# Profils', '', '| Profil | Modèle | Effort | Usage | Déclencheur | Secret |', '|---|---|---|---|---|---|',
+  '| rapide | Petit | moyen | Le simple | trig_01ESSAI | CLAUDE_RAPIDE |',
+  '| lent | Grand | élevé | Le difficile | | CLAUDE_LENT |', ''].join('\n');
+
+var ENTETE_LANCEMENTS = ['# Lancements', '', '| Date | Tâche | Profil | Résultat | Session | Demande |', '|---|---|---|---|---|---|'].join('\n');
+var LANCEMENTS = ENTETE_LANCEMENTS + '\n| 2026-01-03T10:00:00Z | Ranger l\'atelier | rapide | lancee | https://claude.ai/code/session_01ANCIEN | ancien |\n';
+
 var COMMUNS = {
   'pilotage/taches.md': TACHES,
+  'pilotage/profils.md': PROFILS,
+  'pilotage/lancements.md': LANCEMENTS,
   'pilotage/decisions-en-attente/MODELE.md': question('(modèle)', 'en_attente', ['A', 'B']),
   'pilotage/decisions-en-attente/2026-01-05-poignee.md': question('Quelle poignée ?', 'en_attente', ['Ronde', 'Longue']),
   'pilotage/decisions-en-attente/2026-01-04-serrure.md': question('Quelle serrure ?', 'en_attente', ['À clé', 'À code', 'Aucune']),
@@ -60,10 +69,18 @@ function nouveauGithub() {
       { number: 9, title: 'Fusion en conflit', branche: 'bloquee', bloquee: true },
       { number: 10, title: 'Branche qui bouge', branche: 'bougee' }
     ],
-    appels: []
+    appels: [],
+    lancements: [],
+    refuserActions: false
   };
   Object.keys(g.branches).forEach(function (b) { g.tetes[b] = 1; });
   return g;
+}
+
+// Fait ce que ferait le programme GitHub « Lancer une session » : une ligne de plus dans pilotage/lancements.md, sur main.
+function programme(g, corps, resultat, adresse) {
+  g.branches.main['pilotage/lancements.md'] += '| ' + new Date().toISOString().slice(0, 19) + 'Z | ' + corps.inputs.tache + ' | ' + corps.inputs.profil + ' | ' + resultat + ' | ' + (adresse || '') + ' | ' + corps.inputs.demande + ' |\n';
+  avancer(g, 'main');
 }
 
 function sha(t) { return crypto.createHash('sha1').update(t).digest('hex'); }
@@ -75,7 +92,7 @@ function avancer(g, b) { g.tetes[b]++; }
 var CORS = {
   'Access-Control-Allow-Origin': '*',
   'Access-Control-Allow-Headers': 'Authorization, Content-Type, Accept, X-GitHub-Api-Version',
-  'Access-Control-Allow-Methods': 'GET, PUT, DELETE, OPTIONS'
+  'Access-Control-Allow-Methods': 'GET, PUT, POST, DELETE, OPTIONS'
 };
 
 function repondre(route, statut, corps, texte) {
@@ -114,6 +131,12 @@ function servir(g, route) {
     Object.keys(source).forEach(function (f) { g.branches.main[f] = source[f]; });
     avancer(g, 'main'); p.ferme = true;
     return repondre(route, 200, { merged: true, sha: tete(g, 'main') });
+  }
+
+  if (reste === '/actions/workflows/lancer-session.yml/dispatches' && methode === 'POST') {
+    if (g.refuserActions) return repondre(route, 403, { message: 'Resource not accessible by personal access token' });
+    g.lancements.push(corps);
+    return repondre(route, 204, null);
   }
 
   if ((m = /^\/git\/refs\/heads\/(.+)$/.exec(reste)) && methode === 'DELETE') {
@@ -380,6 +403,65 @@ async function capture(page, nom) { if (SORTIE) await page.screenshot({ path: pa
     page.erreurs = page.erreurs.filter(function (e) { return !/ERR_BLOCKED_BY_CLIENT/.test(e); });
   });
 
+  await essai('lancer une session : choisir un profil prêt, la demande part vers GitHub Actions, puis « Ouvrir dans Claude » apparaît', async function () {
+    await menu(page, 'Tâches');
+    await page.evaluate(function () { window.ouvertures = []; window.open = function (u, n, f) { window.ouvertures.push([u, n, f]); return null; }; });
+    var rangee = page.locator('.tache', { hasText: 'Ranger l\'atelier' });
+    assert.strictEqual(await rangee.getByRole('button', { name: 'Lancer…' }).count(), 0, 'pas de lancement sur une tâche faite');
+    await rangee.getByRole('link', { name: 'Ouvrir dans Claude' }).click();
+    var o = await page.evaluate(function () { return window.ouvertures; });
+    assert.strictEqual(o.length, 1);
+    assert.strictEqual(o[0][0], 'https://claude.ai/code/session_01ANCIEN');
+    assert.match(o[0][2], /noopener/);
+    assert.match(o[0][2], /popup/);
+
+    var porte = function () { return page.locator('.tache', { hasText: 'Peindre la porte' }); };
+    var n = g.appels.length;
+    await porte().getByRole('button', { name: 'Lancer…' }).click();
+    assert.strictEqual(await page.locator('#profil-lancement').inputValue(), 'rapide');
+    assert.strictEqual(await page.locator('#profil-lancement option[value="lent"]').isDisabled(), true, 'un profil sans déclencheur est grisé');
+    await porte().getByRole('button', { name: 'Annuler' }).click();
+    assert.strictEqual(g.appels.slice(n).filter(function (a) { return a.methode !== 'GET'; }).length, 0, 'Annuler n\'envoie rien');
+
+    await porte().getByRole('button', { name: 'Lancer…' }).click();
+    await capture(page, '9-lancer-profil');
+    await porte().getByRole('button', { name: 'Lancer la session' }).click();
+    await page.waitForSelector('.succes:has-text("Lancement demandé")');
+    var envoi = g.appels.filter(function (a) { return a.methode === 'POST'; });
+    assert.strictEqual(envoi.length, 1);
+    assert.strictEqual(envoi[0].jeton, 'Bearer ECRITURE');
+    assert.strictEqual(envoi[0].corps.ref, 'main');
+    assert.strictEqual(envoi[0].corps.inputs.tache, 'Peindre la porte');
+    assert.strictEqual(envoi[0].corps.inputs.profil, 'rapide');
+    assert.match(envoi[0].corps.inputs.demande, /^[a-z0-9]{6,}$/);
+    await porte().locator('text=Lancement…').waitFor();
+
+    programme(g, g.lancements[0], 'lancee', 'https://claude.ai/code/session_01NOUVEAU');
+    await page.getByRole('button', { name: 'Actualiser' }).click();
+    await porte().getByRole('link', { name: 'Ouvrir dans Claude' }).waitFor();
+    assert.strictEqual(await porte().locator('text=Lancement…').count(), 0);
+    assert.strictEqual(await porte().getByRole('link', { name: 'Ouvrir dans Claude' }).getAttribute('href'), 'https://claude.ai/code/session_01NOUVEAU');
+    await capture(page, '10-lancee');
+  });
+
+  await essai('un lancement refusé par GitHub est expliqué ; un échec du programme s\'affiche, en gardant la dernière session', async function () {
+    var porte = function () { return page.locator('.tache', { hasText: 'Peindre la porte' }); };
+    g.refuserActions = true;
+    await porte().getByRole('button', { name: 'Lancer…' }).click();
+    await porte().getByRole('button', { name: 'Lancer la session' }).click();
+    await page.waitForSelector('.erreur:has-text("droit Actions en écriture")');
+    g.refuserActions = false;
+    await porte().getByRole('button', { name: 'Annuler' }).click();
+
+    programme(g, { inputs: { tache: 'Peindre la porte', profil: 'rapide', demande: 'zz' } }, 'echec : jeton refusé <img src=x onerror="window.piege2=1">', '');
+    await page.getByRole('button', { name: 'Actualiser' }).click();
+    await porte().locator('text=Échec du lancement').waitFor();
+    assert.match(await porte().textContent(), /jeton refusé <img/);
+    assert.strictEqual(await page.evaluate(function () { return window.piege2; }), undefined);
+    assert.strictEqual(await porte().getByRole('link', { name: 'Ouvrir dans Claude' }).getAttribute('href'), 'https://claude.ai/code/session_01NOUVEAU');
+    await capture(page, '11-echec-lancement');
+  });
+
   await essai('aucune erreur dans la console de la page', async function () {
     assert.deepStrictEqual(page.erreurs, []);
   });
@@ -389,6 +471,8 @@ async function capture(page, nom) { if (SORTIE) await page.screenshot({ path: pa
     var g2 = nouveauGithub();
     var p = await ouvrir(navigateur, adresse, g2, { jeton: 'LECTURE' });
     assert.strictEqual(await p.locator('select').count(), 0);
+    assert.strictEqual(await p.getByRole('button', { name: 'Lancer…' }).count(), 0);
+    assert.strictEqual(await p.getByRole('link', { name: 'Ouvrir dans Claude' }).count(), 1, 'ouvrir une session reste possible en lecture');
     await menu(p, 'Fusions');
     assert.strictEqual(await p.getByRole('button', { name: 'Accepter…' }).count(), 0);
     await menu(p, 'À décider');
@@ -422,6 +506,10 @@ async function capture(page, nom) { if (SORTIE) await page.screenshot({ path: pa
     await menu(p, 'Fusions');
     await p.locator('.ligne', { hasText: 'Ajoute une note' }).getByRole('button', { name: 'Accepter…' }).click();
     await capture(p, '8-telephone-fusion');
+    await menu(p, 'Tâches');
+    await p.locator('.tache', { hasText: 'Peindre la porte' }).getByRole('button', { name: 'Lancer…' }).click();
+    assert.ok(await p.evaluate(function () { return document.documentElement.scrollWidth; }) <= tel.viewport.width, 'le choix du profil tient dans l\'écran');
+    await capture(p, '12-telephone-lancer');
     assert.ok(await p.evaluate(function () { return document.documentElement.scrollWidth; }) <= tel.viewport.width);
     await p.context().close();
   });

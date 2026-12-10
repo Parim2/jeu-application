@@ -181,4 +181,42 @@ test('la date du jour', function () {
   assert.strictEqual(P.dateDuJour(new Date(2026, 0, 2, 23, 59)), '2026-01-02');
 });
 
+var PROFILS = ['# Profils', '', '| Profil | Modèle | Effort | Usage | Déclencheur | Secret |', '|---|---|---|---|---|---|',
+  '| rapide | Petit | moyen | Le simple | trig_01ABC | CLAUDE_RAPIDE |',
+  '| lent | Grand | élevé | | | CLAUDE_LENT |',
+  '| Mauvais Nom | Grand | élevé | | trig_01X | |', ''].join('\n');
+
+test('les profils : prêt seulement avec un déclencheur, nom en minuscules sans espace', function () {
+  assert.deepStrictEqual(P.lireProfils(PROFILS), [
+    { profil: 'rapide', modele: 'Petit', effort: 'moyen', usage: 'Le simple', pret: true },
+    { profil: 'lent', modele: 'Grand', effort: 'élevé', usage: '', pret: false }
+  ]);
+  assert.deepStrictEqual(P.lireProfils(null), []);
+});
+
+var LANCEMENTS = ['# Lancements', '', '| Date | Tâche | Profil | Résultat | Session | Demande |', '|---|---|---|---|---|---|',
+  '| 2026-01-02T10:00:00Z | Peindre la porte | rapide | lancee | https://claude.ai/code/session_01A | d1 |',
+  '| 2026-01-02T11:00:00Z | Huiler | lent | echec : jeton refusé | | d2 |',
+  '| 2026-01-02T12:00:00Z | Peindre la porte | lent | lancee | javascript:alert(1) | d3 |',
+  '| 2026-01-02T13:00:00Z | Huiler | rapide | lancee | https://claude.ai/code/session_01B | d4 |', ''].join('\n');
+
+test('les lancements : réussite, échec, et une adresse qui ne mène pas à claude.ai est écartée', function () {
+  var l = P.lireLancements(LANCEMENTS);
+  assert.strictEqual(l.length, 4);
+  assert.deepStrictEqual(l[0], { date: '2026-01-02T10:00:00Z', tache: 'Peindre la porte', profil: 'rapide', resultat: 'lancee', reussi: true, adresse: 'https://claude.ai/code/session_01A', demande: 'd1' });
+  assert.strictEqual(l[1].reussi, false);
+  assert.strictEqual(l[1].resultat, 'echec : jeton refusé');
+  assert.strictEqual(l[2].adresse, '');
+  assert.strictEqual(l[2].reussi, false);
+});
+
+test('le dernier lancement d\'une tâche est le plus bas dans le fichier', function () {
+  var l = P.lireLancements(LANCEMENTS);
+  assert.strictEqual(P.dernierLancement(l, 'Huiler').demande, 'd4');
+  assert.strictEqual(P.dernierLancement(l, 'Peindre la porte').demande, 'd3');
+  assert.strictEqual(P.dernierLancement(l, 'Inconnue'), null);
+  assert.strictEqual(P.dernierLancement(l, 'Peindre la porte', true).demande, 'd1');
+  assert.strictEqual(P.dernierLancement(l, 'Huiler', true).demande, 'd4');
+});
+
 console.log('\n' + reussis + ' tests réussis.');
