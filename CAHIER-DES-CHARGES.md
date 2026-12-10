@@ -6,6 +6,8 @@
 
 On construit tout d'abord, et on teste ensuite. Chaque partie doit être écrite pour marcher du premier coup : pas de version à moitié faite, et tout ce qui n'a pas pu être vérifié est dit clairement.
 
+Le 10 décembre 2026 : tout repose sur les abonnements Claude de Lucas. Pas d'API Claude facturée à part, pas de Managed Agents (des agents hébergés par Anthropic et facturés à l'usage), pas de relais payant (un petit serveur intermédiaire loué pour faire passer les appels). Pour la partie 2, le bouton « Lancer » crée une session, et « Ouvrir dans Claude » l'ouvre dans sa propre fenêtre de navigateur, que Lucas range où il veut, par exemple sur le second écran. La conversation avec la session ne se fait pas dans un module de l'application.
+
 ## Le but
 
 À terme, Lucas fait tout depuis l'application, ou le maximum faisable : voir, décider, noter, lancer le travail, accepter une fusion. Sur un écran, sur deux écrans, et en partie sur le téléphone. PC allumé ou non.
@@ -109,9 +111,12 @@ Le plus lointain. Les sessions du PC n'écrivent pas de fichier d'état. Il faud
 - L'identifiant de session du fichier d'état n'est pas celui de l'adresse de la session.
 - Une branche fusionnée qui n'est pas supprimée reste affichée dans « Sessions ». Une fusion acceptée depuis l'application supprime la branche si la case reste cochée.
 - Une question gardée en réflexion n'apparaît plus dans « Aujourd'hui », seulement dans « À décider ».
-- Sur l'ordinateur de Lucas, changer l'état d'une tâche échoue sans réponse de GitHub, alors que noter une idée passe, et que le même changement passe depuis le téléphone. La cause est probablement dans ce navigateur (une extension ou un antivirus), mais elle n'est pas trouvée. L'application l'explique désormais en français au lieu de « Failed to fetch ».
 - Si l'application et une session modifient la même ligne d'un fichier en même temps, le script d'état annule la fusion et ne peut plus envoyer. La session doit réunir les deux versions à son tour suivant.
 - Si un même fichier existe sur la branche principale et sur une branche, l'application montre celui de la branche principale.
+
+### Résolus
+
+- Sur l'ordinateur de Lucas, changer l'état d'une tâche échouait sans réponse de GitHub, alors que noter une idée passait, et que le même changement passait depuis le téléphone. La cause était le bloqueur de publicité d'Opera GX, qui coupait l'appel. Lucas l'a désactivé pour le site de l'application le 10 décembre 2026. L'application garde son explication en français du message d'échec (au lieu de « Failed to fetch ») : elle reste utile si un autre bloqueur coupe un appel.
 
 ## Comment vérifier sans navigateur
 
