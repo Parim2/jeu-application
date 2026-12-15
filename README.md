@@ -76,4 +76,4 @@ Le détail est dans `CAHIER-DES-CHARGES.md` : la reprise après une fusion, les 
 ## Ce qui n'a pas été vérifié
 
 - Sur le vrai dépôt : répondre à une question.
-- Les profils autres que `sonnet-moyen`.
+- Un lancement avec les profils autres que `sonnet-moyen` : ils sont prêts, mais aucun n'a encore servi.
