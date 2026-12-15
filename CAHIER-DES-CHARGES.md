@@ -129,20 +129,103 @@ Ce que l'essai a appris :
 
 Pas vérifié :
 
-- Les minutes gratuites de GitHub Actions et ce qui se passe une fois épuisées (documentation de GitHub non joignable depuis la session).
+- Les minutes de GitHub Actions disponibles sur le compte de Lucas. La règle générale a été vérifiée le 15 décembre 2026 : voir la partie 3.
 - Que Haiku propose un réglage d'effort. Que Fable ne demande pas de crédits d'usage payants sur l'abonnement de Lucas.
 - Un lancement avec les sept autres profils. Leurs tâches planifiées, secrets et déclencheurs sont en place depuis le 15 décembre 2026, et les huit profils s'affichent prêts dans l'application. Le premier lancement de chacun confirmera son jeton.
 
 ### 3. La reprise après une fusion
 
-Quand Lucas accepte une fusion, la suite du travail repart seule.
+Construit le 15 décembre 2026. Pas encore essayé sur le vrai dépôt.
 
-- Moyen prévu : une tâche planifiée déclenchée par GitHub, sur l'événement « demande de fusion fermée » avec le filtre « fusionnée ». Elle lance une nouvelle session sur le dépôt de pilotage.
-- Cette session lit la dernière passation. Elle ne continue que si la section « Suite après la fusion de cette note » nomme une tâche. Sinon elle s'arrête sans rien faire.
-- C'est une nouvelle session, pas la même conversation.
-- Ce déclencheur est en aperçu de recherche. Jamais essayé.
+Quand Lucas accepte une fusion, la suite du travail repart seule, si la passation de cette fusion le demande.
 
-### 4. Les modules et les dispositions
+Décisions de Lucas du 15 décembre 2026 (option C, parmi trois) :
+
+- Pas de tâche planifiée Claude à déclencheur GitHub. Un programme GitHub Actions, « Reprendre après une fusion », réutilise le lancement de la partie 2 : mêmes huit tâches planifiées, mêmes secrets, même consigne.
+- Le profil de la suite est nommé dans la passation. Sans profil nommé, c'est `sonnet-moyen`.
+- Toutes les fusions vers `main` sont examinées. Seules celles dont la passation nomme une suite valable lancent une session.
+- Il n'y a pas de session de reprise : la suite est une session de lancement ordinaire, qui reçoit « Tâche », « Profil » et « Demande : reprise-<numéro de la demande> ».
+
+Les options écartées :
+
+- A. Une tâche planifiée Claude avec un déclencheur GitHub, qui fait elle-même la suite. Contre : un aperçu de recherche jamais essayé, l'application GitHub de Claude à installer, une session Claude à chaque fusion, un profil unique, et pas de « Ouvrir dans Claude ».
+- B. La même tâche, en simple aiguilleur qui démarre « Lancer une session ». Contre : les mêmes inconnus, et rien ne prouve qu'une session du nuage peut démarrer un programme GitHub.
+
+Comment ça marche :
+
+1. Une session finit sa tâche. Dans sa passation, la section « Suite après la fusion de cette note » dit « Aucune suite automatique. », ou bien `Tâche : <nom exact>` et, si besoin, `Profil : <profil>`. Le format est dans le `CLAUDE.md` du dépôt de pilotage.
+2. Lucas relit la suite dans la demande de fusion, la change s'il veut, puis accepte.
+3. GitHub démarre `.github/workflows/reprendre-apres-fusion.yml` dans le dépôt de pilotage. Le script `reprendre_apres_fusion.py` demande à GitHub si la demande est bien fusionnée dans `main`, puis lit la passation qu'elle ajoute.
+4. Rien ne part dans ces cas :
+   - aucune suite nommée ;
+   - aucune passation ajoutée, comme pour un simple réglage ;
+   - une demande fermée sans fusion ;
+   - une fusion déjà traitée, c'est-à-dire que son repère est déjà dans `pilotage/lancements.md`.
+5. La suite est refusée, avec une ligne d'échec et sa raison dans `pilotage/lancements.md`, dans ces cas :
+   - la tâche est introuvable, ou plusieurs tâches portent son nom ;
+   - la tâche n'est pas à l'état `a_faire` ;
+   - le profil est inconnu ;
+   - une session a déjà été lancée pour cette tâche ;
+   - la demande ajoute plusieurs passations ;
+   - la suite nomme plusieurs tâches.
+6. Sinon, le programme appelle `lancer_session.py`, comme le bouton « Lancer », et l'application montre « Ouvrir dans Claude » sur la tâche.
+
+Comment la boucle est évitée :
+
+- Chaque pas demande une fusion acceptée par Lucas. Aucune session ne fusionne.
+- Seule compte la passation ajoutée par la fusion, jamais « la dernière passation ».
+- Une fusion ne lance qu'une fois : le repère `reprise-<numéro>`.
+- Une tâche déjà lancée, ou qui n'est plus `a_faire`, n'est pas relancée.
+- Ce que le programme écrit avec son propre jeton (`GITHUB_TOKEN`) ne démarre aucun programme. La ligne de `lancements.md` ne relance donc rien.
+- Pour tout arrêter : dans l'onglet Actions du dépôt de pilotage, « Reprendre après une fusion », puis « Disable workflow ».
+
+Vérifié le 15 décembre 2026 dans la documentation de Claude (`https://code.claude.com/docs/en/routines`) :
+
+- Le déclencheur GitHub d'une tâche planifiée propose `pull_request.closed`, avec un filtre « Is merged ». Il demande l'application GitHub de Claude installée sur le dépôt. Il est en aperçu de recherche.
+- Ses plafonds d'événements par heure ne sont pas chiffrés. Au-delà, les événements sont perdus.
+- Chaque exécution consomme l'abonnement, comme une session ouverte à la main.
+- La session démarre sur le dernier enregistrement de la branche de la demande. La documentation ne dit pas si elle reçoit le numéro ou la branche de la demande.
+- Les demandes de fusion d'une session portent le nom GitHub de Lucas. C'est confirmé sur les 12 demandes du dépôt de pilotage : un filtre sur l'auteur ne distingue rien.
+
+Vérifié le 15 décembre 2026 dans la documentation de GitHub, lue dans sa source (le dépôt `github/docs`) parce que `docs.github.com` est refusé depuis la session :
+
+- Démarrer un programme à une fusion se fait avec `pull_request` de type `closed`, puis en vérifiant que la demande est fusionnée. Le script le vérifie en demandant à GitHub, sans se fier aux données de l'événement.
+- Les événements produits avec `GITHUB_TOKEN` ne démarrent aucun programme, sauf `workflow_dispatch` et `repository_dispatch`.
+- Les minutes : un compte GitHub Free a 12 $ de calcul inclus par mois pour les dépôts privés, soit 2 000 minutes à 0,006 $. Sans moyen de paiement enregistré, l'usage est bloqué une fois le quota épuisé. Avec un moyen de paiement, les budgets du compte limitent la dépense. Un tour de reprise dure moins d'une minute.
+
+Vérifié face à des faux : 21 essais du script, face à un faux GitHub, un faux serveur Claude et un faux dépôt Git (`python3 .github/scripts/test_reprendre_apres_fusion.py` dans le dépôt de pilotage). Ils couvrent la suite valable jusqu'à l'appel de Claude, chaque refus et chaque cas où rien ne part.
+
+Pas vérifié :
+
+- Que GitHub transmet le numéro de la demande fusionnée. Sa documentation se contredit sur ce point. La fusion de la branche `claude/reprise-apres-fusion` du dépôt de pilotage devrait faire un premier tour à vide, sans rien lancer, puisque sa passation ne nomme aucune suite. Le journal du programme, dans l'onglet Actions, doit dire « Rien à lancer : la passation ne nomme aucune suite ».
+- Que le programme se déclenche sur la fusion même qui l'ajoute.
+- Un vrai lancement par la reprise.
+- L'offre GitHub de Lucas, et si une carte est enregistrée.
+
+### 4. Préciser une tâche avant de la lancer
+
+Demandé par Lucas le 15 décembre 2026. Une tâche au nom trop vague, lancée telle quelle, ne transmet que ce nom à la session. Lucas veut l'aiguiller avant le lancement, avec du texte, des images et des fichiers.
+
+Ce qui est sûr, d'après la documentation de la partie 2 : l'appel qui crée la session n'accepte que du texte (le champ `text`, 65 536 caractères au plus). Une image ou un fichier ne peut pas partir avec le lancement. Il doit être dans le dépôt de pilotage, que la session clone et lit. Claude sait lire une image du dépôt.
+
+Décision de Lucas du 15 décembre 2026 : **une fiche par tâche dans le dépôt de pilotage**.
+
+- Dans l'application, « Préciser… » sur une tâche ouvre sa fiche : du texte, et des pièces jointes (fichiers depuis l'ordinateur, photo depuis le téléphone). Lucas peut la compléter quand il veut.
+- Le texte va dans un fichier de `pilotage/fiches/`, et les pièces jointes dans un dossier à côté.
+- Le `CLAUDE.md` du dépôt de pilotage, dans « Avant de travailler », dit de lire la fiche de la tâche et toutes ses pièces jointes. La consigne des tâches planifiées ne change pas : elle fait déjà lire `CLAUDE.md`. Rien à recoller.
+- La fiche sert au lancement à la main, à la reprise après une fusion et aux sessions ouvertes sur le PC. Elle reste pour les sessions suivantes de la même tâche.
+- Une session lit la fiche quand elle démarre. Si la fiche change pendant qu'elle tourne, il faut le lui dire dans la conversation.
+
+Écartés : un texte tapé au moment du lancement (sans image ni fichier, gardé nulle part), et les deux à la fois.
+
+Encore à décider avec Lucas, au début de la session de construction :
+
+- Sur quelle branche s'écrit la fiche : directement sur `main`, comme l'état d'une tâche *(recommandé, c'est une exception réservée à Lucas à ajouter aux règles)*, ou par une demande de fusion.
+- Modifier aussi la ligne de la tâche : son nom et son « Produit ». Renommer une tâche coupe son lien avec ses lancements passés, et la fiche doit suivre.
+- La taille maximale d'une pièce jointe. Git garde toutes les versions d'un fichier pour toujours : de grosses images alourdissent le dépôt. La limite d'envoi de GitHub est à vérifier.
+- Les formats lus par la session : le texte, les images et les PDF sont lus par Claude. Word, Excel et les autres formats sont à vérifier.
+
+### 5. Les modules et les dispositions
 
 - Chaque panneau est un module que Lucas place, agrandit ou retire.
 - Des dispositions enregistrées, au moins trois : conception, construction, revue de la semaine.
@@ -152,7 +235,7 @@ Quand Lucas accepte une fusion, la suite du travail repart seule.
 
 Les maquettes : `https://claude.ai/artifact/TG4y2g9TQzePTE5dKb7qEP`.
 
-### 5. Piloter les sessions du PC
+### 6. Piloter les sessions du PC
 
 Le plus lointain. Les sessions du PC n'écrivent pas de fichier d'état. Il faudra décider comment l'application les voit et les lance. La commande `claude` n'est pas installée dans le terminal du PC.
 
