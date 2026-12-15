@@ -15,7 +15,7 @@
   var donnees = null;
   var erreur = '';
   var enCours = false;
-  var vue = 'aujourdhui';
+  var vue = 'tableau';
   var decisionOuverte = null;
   var empreinte = '';
   var dernierAffichage = 0;
@@ -55,8 +55,29 @@
   var textesFiches = {};           // empreinte d'une fiche -> son texte
   var apercus = {};                // empreinte d'une image -> promesse de son adresse locale (blob:)
 
+  // Modules et dispositions (partie 5 du cahier des charges). Décisions de Lucas du 15 décembre 2026 :
+  // dispositions gardées dans ce navigateur (1A), modules en grille qui se suivent (2A), rubriques gardées en pages (3A),
+  // un module détaché ouvre la même page dans sa propre fenêtre (4A), thème et luminosité par module (5A),
+  // une disposition « Téléphone » et une barre d'onglets en bas sur petit écran (6B).
+  var CLE_DISPO = 'atelier.dispositions';
+  var CLE_FENETRES = 'atelier.fenetres';   // module détaché -> dernier signe de vie de sa fenêtre
+  var CLE_RAMENER = 'atelier.ramener';     // la fenêtre principale demande à une fenêtre détachée de se fermer
+  var BATTEMENT = 4000, VIVANTE = 12000;
+  var dispositions = lireDispositions();
+  var edition = false;                     // le mode « Modifier la disposition »
+  var brouillonNom = null;                 // nom de la disposition en cours de saisie
+  var suppressionOuverte = false;          // confirmation de la suppression d'une disposition
+  var retablirOuvert = false;              // confirmation du retour aux dispositions par défaut
+  var typeAjoute = '';                     // module choisi dans « Ajouter un module »
+  var glisser = null;                      // le module en train d'être glissé
+  var menuOuvert = false;                  // « Plus » sur le téléphone
+  var etroit = window.matchMedia ? window.matchMedia('(max-width: 720px)') : null;
+  var fenetre = lireFenetre();             // { disposition, type } dans une fenêtre détachée, sinon null
+  var ramene = false;                      // la fenêtre détachée a été ramenée dans la fenêtre principale
+  var vivantesAffichees = '';
+
   var RUBRIQUES = [
-    ['aujourdhui', 'Aujourd\'hui'], ['taches', 'Tâches'], ['decider', 'À décider'], ['idees', 'Idées'],
+    ['taches', 'Tâches'], ['decider', 'À décider'], ['idees', 'Idées'],
     ['sessions', 'Sessions'], ['fusions', 'Fusions'], ['passations', 'Passations'],
     ['lecons', 'Leçons'], ['reglages', 'Réglages']
   ];
@@ -99,29 +120,102 @@
     return prefereSombre && prefereSombre.matches ? 'sombre' : 'clair';
   }
 
-  // Les surfaces sont calculées à partir d'un seul niveau de luminosité, réglable.
-  // L'écart entre le fond, les creux et les cartes reste constant : le contraste ne dépend pas du niveau.
+  // Le thème et la luminosité d'un module : les siens s'il en a choisi, sinon ceux de la page.
+  function themeDe(m) {
+    if (!m || m.theme === 'page') return { theme: themeActif(), lum: themeActif() === 'sombre' ? reglages.lumSombre : reglages.lumClair, propre: false };
+    var lum = m.lum !== null && m.lum !== undefined ? m.lum : (m.theme === 'sombre' ? reglages.lumSombre : reglages.lumClair);
+    return { theme: m.theme, lum: lum, propre: true };
+  }
+
+  // Les surfaces sont calculées à partir d'un seul niveau de luminosité, réglable (voir P.surfaces).
+  // Dans une fenêtre détachée, la page prend le thème du module qu'elle montre.
   function appliquerTheme() {
     var racine = document.documentElement;
-    var t = themeActif();
-    var gris = function (l, sat) { return 'hsl(222 ' + sat + '% ' + Math.max(0, Math.min(100, l)).toFixed(1) + '%)'; };
-    var c;
-    racine.setAttribute('data-theme', t);
-    if (t === 'sombre') {
-      c = 6 + reglages.lumSombre * 0.16;
-      racine.style.setProperty('--carte', gris(c, 16));
-      racine.style.setProperty('--fond', gris(c - 5, 18));
-      racine.style.setProperty('--creux', gris(c - 5, 18));
-      racine.style.setProperty('--trait', gris(c + 9, 14));
-      racine.style.setProperty('--trait-fort', gris(c + 17, 12));
-    } else {
-      c = 78 + reglages.lumClair * 0.22;
-      racine.style.setProperty('--carte', gris(c, 18));
-      racine.style.setProperty('--fond', gris(c - 14, 16));
-      racine.style.setProperty('--creux', gris(c - 9, 16));
-      racine.style.setProperty('--trait', gris(c - 28, 12));
-      racine.style.setProperty('--trait-fort', gris(c - 40, 10));
-    }
+    var m = fenetre ? moduleDe(dispositionParId(fenetre.disposition), fenetre.type) : null;
+    var t = themeDe(m);
+    racine.setAttribute('data-theme', t.theme);
+    var s = P.surfaces(t.theme, t.lum);
+    Object.keys(s).forEach(function (k) { racine.style.setProperty(k, s[k]); });
+  }
+
+  // ---------- Dispositions, gardées dans ce navigateur seulement ----------
+
+  function lireDispositions() {
+    var texte = null;
+    try { texte = localStorage.getItem(CLE_DISPO); } catch (e) { texte = null; }
+    return P.lireDispositions(texte);
+  }
+  function enregistrerDispositions() {
+    try { localStorage.setItem(CLE_DISPO, JSON.stringify(dispositions)); return true; } catch (e) { return false; }
+  }
+  function dispositionParId(id) { return dispositions.liste.filter(function (d) { return d.id === id; })[0] || null; }
+  function cleTaille() { return etroit && etroit.matches ? 'etroit' : 'large'; }
+  function dispositionActive() { return dispositionParId(dispositions.active[cleTaille()]) || dispositions.liste[0]; }
+  function moduleDe(d, type) { return d ? d.modules.filter(function (m) { return m.type === type; })[0] || null : null; }
+  function nomModule(type) { var c = P.moduleConnu(type); return c ? c.nom : type; }
+
+  // Change la disposition active, l'enregistre et redessine en faisant glisser les modules vers leur place.
+  function modifierDisposition(changer) {
+    changer(dispositionActive());
+    if (!enregistrerDispositions()) retour('disposition', 'Ce navigateur refuse de garder les dispositions : elles seront perdues à la fermeture de la page.', 'erreur');
+    afficherAnime();
+  }
+
+  function choisirDisposition(id) {
+    dispositions.active[cleTaille()] = id;
+    enregistrerDispositions();
+    edition = false; brouillonNom = null; suppressionOuverte = false; menuOuvert = false;
+    aller('tableau');
+  }
+
+  // ---------- Fenêtres détachées ----------
+  // Chaque fenêtre détachée donne signe de vie toutes les 4 secondes dans la mémoire du navigateur.
+  // La fenêtre principale montre « Dans une autre fenêtre » tant que ce signe a moins de 12 secondes.
+
+  function lireFenetre() {
+    var q = new URLSearchParams(window.location.search);
+    var d = q.get('disposition'), t = q.get('module');
+    return d && t && P.moduleConnu(t) ? { disposition: d, type: t } : null;
+  }
+  function cleFenetre(idDispo, type) { return idDispo + '/' + type; }
+  function lireJson(cle) {
+    try { var v = JSON.parse(localStorage.getItem(cle) || '{}'); return v && typeof v === 'object' ? v : {}; } catch (e) { return {}; }
+  }
+  function ecrireJson(cle, v) { try { localStorage.setItem(cle, JSON.stringify(v)); } catch (e) { /* mémoire refusée : la fenêtre marche quand même */ } }
+  function fenetresVivantes() {
+    var v = lireJson(CLE_FENETRES), r = {};
+    Object.keys(v).forEach(function (k) { if (Date.now() - Number(v[k]) < VIVANTE) r[k] = true; });
+    return r;
+  }
+  function signeDeVie(cle, vivant) {
+    var v = lireJson(CLE_FENETRES);
+    Object.keys(v).forEach(function (k) { if (Date.now() - Number(v[k]) >= VIVANTE) delete v[k]; });
+    if (vivant) v[cle] = Date.now(); else delete v[cle];
+    ecrireJson(CLE_FENETRES, v);
+  }
+
+  function detacher(d, type) {
+    var cle = cleFenetre(d.id, type);
+    var adresse = window.location.pathname + '?disposition=' + encodeURIComponent(d.id) + '&module=' + encodeURIComponent(type);
+    var w = window.open(adresse, 'atelier-' + d.id + '-' + type, 'popup=yes,width=600,height=820');
+    if (!w) { retour('disposition', 'Le navigateur a bloqué la nouvelle fenêtre. Autorise les fenêtres surgissantes (« pop-up ») pour ce site, puis recommence.', 'erreur'); afficher(); return; }
+    signeDeVie(cle, true);
+    afficher();
+  }
+
+  function ramener(d, type) {
+    var cle = cleFenetre(d.id, type);
+    signeDeVie(cle, false);
+    ecrireJson(CLE_RAMENER, { cle: cle, a: Date.now() });
+    afficher();
+  }
+
+  // Redessine si une fenêtre détachée s'est ouverte ou fermée depuis le dernier affichage.
+  function surveillerFenetres() {
+    if (fenetre) return;
+    var v = Object.keys(fenetresVivantes()).sort().join('|');
+    if (v === vivantesAffichees) return;
+    if (saisieEnCours()) affichageEnAttente = true; else afficher();
   }
 
   if (prefereSombre && prefereSombre.addEventListener) prefereSombre.addEventListener('change', appliquerTheme);
@@ -873,6 +967,7 @@
 
   // Veille : deux appels légers pour savoir si quelque chose a bougé. Le chargement complet ne part que si oui.
   function saisieEnCours() {
+    if (glisser) return true;
     var e = document.activeElement;
     return !!e && (e.tagName === 'INPUT' || e.tagName === 'TEXTAREA' || e.tagName === 'SELECT');
   }
@@ -1177,28 +1272,285 @@
 
   // ---------- Vues ----------
 
-  function vueAujourdhui() {
+  // ---------- Le contenu de chaque module, partagé avec les rubriques ----------
+
+  function compteurs() {
     var attente = enAttente();
-    var recentes = donnees.sessions.filter(recente);
     var compteur = function (nom, valeur, alerte) {
       return h('div', { classe: 'compteur' + (alerte ? ' alerte' : '') }, h('div', { classe: 'nom' }, nom), h('div', { classe: 'valeur' }, String(valeur)));
     };
+    return h('div', { classe: 'rangee' },
+      compteur('Tâches en cours', donnees.taches.filter(function (t) { return t.etat === 'en_cours'; }).length),
+      compteur('Attend ta réponse', attente.length, attente.length > 0),
+      compteur('Sessions récentes', donnees.sessions.filter(recente).length),
+      compteur('Fusions à relire', donnees.fusions.length, donnees.fusions.length > 0));
+  }
+
+  function vide(texte) { return h('p', { classe: 'vide' }, texte); }
+
+  function contenuDecider() {
+    var attente = enAttente(), n = enReflexion().length;
+    if (!attente.length && !n) return vide('Aucune question en attente.');
+    return attente.map(ligneDecision).concat(n ? [h('p', { classe: 'discret' },
+      n + (n > 1 ? ' questions gardées' : ' question gardée') + ' en réflexion, dans « À décider ».')] : []);
+  }
+
+  function contenuDerniere() {
+    return donnees.derniere ? [h('p', { classe: 'discret' }, donnees.passations[0].nom), texteMarkdown(donnees.derniere)] : vide('Aucune note de passation pour l\'instant.');
+  }
+
+  function lignesPassations() {
+    if (!donnees.passations.length) return vide('Aucune note.');
+    return donnees.passations.map(function (p) {
+      return h('div', { classe: 'ligne' }, h('div', { classe: 'corps' }, h('div', { classe: 'nom' }, p.nom), h('div', { classe: 'detail' }, 'Branche ' + p.branche)), lienExterne(p.url, 'Ouvrir sur GitHub'));
+    });
+  }
+
+  function lignesLecons() {
+    if (!donnees.lecons.length) return vide('Aucune leçon pour l\'instant.');
+    return donnees.lecons.map(function (l) {
+      return h('div', { classe: 'ligne' }, h('div', { classe: 'corps' }, h('div', { classe: 'nom' }, l.nom)), lienExterne(l.url, 'Ouvrir sur GitHub'));
+    });
+  }
+
+  function lignesIdees() {
+    var liste = donnees.idees.slice().reverse();
+    if (!liste.length) return vide('Aucune idée notée pour l\'instant.');
+    return liste.map(function (i) {
+      return h('div', { classe: 'ligne' }, h('div', { classe: 'corps' }, h('div', { classe: 'libre' }, i.texte), i.date ? h('div', { classe: 'detail' }, i.date) : null));
+    });
+  }
+
+  // « Noter une idée » : un seul brouillon, partagé par le module et la rubrique Idées.
+  function formulaireIdee() {
+    var cle = 'idee';
+    var envoi = !!envois[cle];
+    if (!peutEcrire()) return h('p', {}, 'Pour noter une idée d\'ici, ajoute un jeton d\'écriture dans les réglages.');
     return [
-      entete('Aujourd\'hui', reglages.proprietaire + '/' + reglages.depot),
-      h('div', { classe: 'rangee' },
-        compteur('Tâches en cours', donnees.taches.filter(function (t) { return t.etat === 'en_cours'; }).length),
-        compteur('Attend ta réponse', attente.length, attente.length > 0),
-        compteur('Sessions récentes', recentes.length),
-        compteur('Fusions à relire', donnees.fusions.length, donnees.fusions.length > 0)),
-      h('div', { classe: 'rangee' },
-        carte('À décider', 'moyen', attente.length || enReflexion().length ? attente.map(ligneDecision).concat(enReflexion().length ? [h('p', { classe: 'discret' },
-          enReflexion().length + (enReflexion().length > 1 ? ' questions gardées' : ' question gardée') + ' en réflexion, dans « À décider ».')] : []) : null, 'Aucune question en attente.'),
-        carte('Sessions', 'large', recentes.map(ligneSession), 'Aucune session depuis deux jours.')),
-      carteTaches('Tâches'),
-      h('div', { classe: 'rangee' },
-        carte('Fusions à relire', 'moyen', listeAvecRetour('fusions', donnees.fusions.map(ligneFusion), 'Aucune fusion ouverte.')),
-        carte('Dernière passation', 'moyen', donnees.derniere ? [h('p', { classe: 'discret' }, donnees.passations[0].nom), texteMarkdown(donnees.derniere)] : null, 'Aucune note de passation pour l\'instant.'))
+      h('div', { classe: 'champ' },
+        h('label', { for: 'idee' }, 'Ton idée'),
+        h('textarea', { id: 'idee', rows: '3', disabled: envoi, 'sur:input': function (ev) { brouillonIdee = ev.target.value; } }, brouillonIdee)),
+      blocRetour(cle),
+      h('div', {}, h('button', { classe: 'bouton plein', type: 'button', disabled: envoi, clic: noterIdee }, envoi ? 'Envoi…' : 'Noter l\'idée'))
     ];
+  }
+
+  function contenuModule(type) {
+    if (type === 'compteurs') return compteurs();
+    if (type === 'decider') return contenuDecider();
+    if (type === 'sessions') { var r = donnees.sessions.filter(recente); return r.length ? r.map(ligneSession) : vide('Aucune session depuis deux jours.'); }
+    if (type === 'taches') return donnees.taches.length ? [blocRetour('taches'), blocRetour('lancement'), tableauTaches()] : vide('Le fichier pilotage/taches.md est vide ou introuvable.');
+    if (type === 'fusions') return listeAvecRetour('fusions', donnees.fusions.map(ligneFusion), 'Aucune fusion ouverte.');
+    if (type === 'passation') return contenuDerniere();
+    if (type === 'noter') return formulaireIdee();
+    if (type === 'idees') return lignesIdees();
+    if (type === 'passations') return lignesPassations();
+    if (type === 'lecons') return lignesLecons();
+    return null;
+  }
+
+  // ---------- Le tableau : la disposition active, faite de modules ----------
+
+  function styleModule(m) {
+    var t = themeDe(m), morceaux = [];
+    if (t.propre) {
+      var s = P.surfaces(t.theme, t.lum);
+      Object.keys(s).forEach(function (k) { morceaux.push(k + ': ' + s[k]); });
+    }
+    var g = glisse('m', m.type);
+    if (g) morceaux.push(g);
+    return morceaux.join('; ') || null;
+  }
+
+  function choixListe(id, libelle, valeurs, actuelle, changer) {
+    return h('label', { classe: 'reglage', for: id }, h('span', {}, libelle),
+      h('select', { id: id, 'sur:change': function (ev) { changer(ev.target.value); } },
+        valeurs.map(function (v) { return h('option', { value: v[0], selected: v[0] === actuelle }, v[1]); })));
+  }
+
+  // Les réglages d'un module, en mode « Modifier la disposition ».
+  function reglagesModule(d, m, i) {
+    var nom = nomModule(m.type), n = d.modules.length;
+    var t = themeDe(m);
+    var deplacerVers = function (vers) { modifierDisposition(function (x) { x.modules = P.deplacer(x.modules, i, vers); }); };
+    return h('div', { classe: 'module-reglages' },
+      h('div', { classe: 'rangee serree' },
+        h('button', { classe: 'bouton petit poignee', type: 'button', 'aria-label': 'Déplacer « ' + nom + ' » en le faisant glisser', title: 'Glisser pour déplacer',
+          'sur:pointerdown': function (ev) { commencerGlisser(ev, i); } }, h('span', { 'aria-hidden': 'true', classe: 'points' }), 'Glisser'),
+        h('button', { classe: 'bouton petit', type: 'button', disabled: i === 0, 'aria-label': 'Avancer « ' + nom + ' »', clic: function () { deplacerVers(i - 1); } }, 'Avancer'),
+        h('button', { classe: 'bouton petit', type: 'button', disabled: i === n - 1, 'aria-label': 'Reculer « ' + nom + ' »', clic: function () { deplacerVers(i + 1); } }, 'Reculer'),
+        h('button', { classe: 'bouton petit', type: 'button', 'aria-label': 'Retirer « ' + nom + ' »', clic: function () {
+          modifierDisposition(function (x) { x.modules.splice(i, 1); });
+        } }, 'Retirer')),
+      h('div', { classe: 'rangee serree' },
+        choixListe('largeur-' + m.type, 'Largeur', P.LARGEURS, m.largeur, function (v) { modifierDisposition(function () { m.largeur = v; }); }),
+        choixListe('hauteur-' + m.type, 'Hauteur', P.HAUTEURS, m.hauteur, function (v) { modifierDisposition(function () { m.hauteur = v; }); }),
+        choixListe('theme-' + m.type, 'Thème', P.THEMES_MODULE, m.theme, function (v) {
+          modifierDisposition(function () {
+            m.theme = v;
+            m.lum = v === 'page' ? null : (v === 'sombre' ? reglages.lumSombre : reglages.lumClair);
+          });
+        })),
+      t.propre ? h('label', { classe: 'reglage large', for: 'lum-' + m.type }, h('span', {}, 'Luminosité du module'),
+        h('input', { id: 'lum-' + m.type, type: 'range', min: '0', max: '100', step: '1', value: String(t.lum),
+          'sur:input': function (ev) {
+            m.lum = Number(ev.target.value);
+            var s = P.surfaces(m.theme, m.lum), el = ev.target.closest('.module');
+            Object.keys(s).forEach(function (k) { el.style.setProperty(k, s[k]); });
+          },
+          'sur:change': function () { enregistrerDispositions(); } })) : null);
+  }
+
+  function blocModule(d, m, i, vivantes) {
+    var c = P.moduleConnu(m.type);
+    var t = themeDe(m);
+    var detache = !fenetre && vivantes[cleFenetre(d.id, m.type)];
+    var seul = !!fenetre;
+    var actions = [];
+    if (c.page) actions.push(h('button', { classe: 'lien-bouton', type: 'button', clic: function () { aller(c.page); } }, seul ? 'Ouvrir en grand ici' : 'Ouvrir en grand'));
+    if (seul) actions.push(h('button', { classe: 'lien-bouton', type: 'button', clic: function () { window.close(); } }, 'Ramener dans la fenêtre principale'));
+    else if (!detache && !(etroit && etroit.matches)) actions.push(h('button', { classe: 'lien-bouton', type: 'button', clic: function () { detacher(d, m.type); } }, 'Détacher'));
+    var corps = detache
+      ? h('div', { classe: 'detache-ici' }, h('p', {}, 'Ce module est ouvert dans une autre fenêtre.'),
+          h('button', { classe: 'bouton', type: 'button', clic: function () { ramener(d, m.type); } }, 'Ramener ici'))
+      : h('div', { classe: 'module-corps' }, contenuModule(m.type));
+    return h('section', {
+      classe: 'module carte' + (seul ? ' largeur-pleine hauteur-auto' : ' largeur-' + m.largeur + ' hauteur-' + m.hauteur) + (detache ? ' detache' : ''),
+      'data-type': m.type, 'data-index': String(i), 'data-theme': t.propre ? t.theme : null, style: styleModule(m),
+      'aria-label': c.nom
+    },
+      h('div', { classe: 'module-tete' }, h('h2', {}, c.nom), actions.length ? h('div', { classe: 'module-actions' }, actions) : null),
+      edition && !seul ? reglagesModule(d, m, i) : null,
+      corps);
+  }
+
+  // Le cadre de la disposition en mode modification : nom, ajout d'un module, nouvelle disposition, suppression.
+  function carteDisposition(d) {
+    var restants = P.MODULES.filter(function (c) { return !moduleDe(d, c.type); });
+    if (!restants.some(function (c) { return c.type === typeAjoute; })) typeAjoute = restants.length ? restants[0].type : '';
+    var nom = brouillonNom === null ? d.nom : brouillonNom;
+    return h('section', { classe: 'carte reglages-disposition' },
+      h('h2', {}, 'La disposition'),
+      h('div', { classe: 'rangee' },
+        h('div', { classe: 'champ etroit' },
+          h('label', { for: 'nom-disposition' }, 'Son nom'),
+          h('input', { id: 'nom-disposition', type: 'text', value: nom, maxlength: '60', autocomplete: 'off', 'sur:input': function (ev) { brouillonNom = ev.target.value; } })),
+        h('div', { classe: 'bas' }, h('button', { classe: 'bouton', type: 'button', clic: function () {
+          var n = (brouillonNom || '').replace(/\s+/g, ' ').trim();
+          if (!n) { retour('disposition', 'Le nom ne peut pas être vide.', 'erreur'); afficher(); return; }
+          brouillonNom = null;
+          modifierDisposition(function (x) { x.nom = n.slice(0, 60); });
+        } }, 'Renommer'))),
+      restants.length ? h('div', { classe: 'rangee' },
+        h('div', { classe: 'champ etroit' },
+          h('label', { for: 'ajout-module' }, 'Ajouter un module'),
+          h('select', { id: 'ajout-module', classe: 'choix-etat', 'sur:change': function (ev) { typeAjoute = ev.target.value; } },
+            restants.map(function (c) { return h('option', { value: c.type, selected: c.type === typeAjoute }, c.nom); }))),
+        h('div', { classe: 'bas' }, h('button', { classe: 'bouton plein', type: 'button', clic: function () {
+          var type = typeAjoute;
+          modifierDisposition(function (x) { x.modules.push(P.nouveauModule(type, type === 'compteurs' || type === 'taches' ? 'pleine' : 'moitie')); });
+        } }, 'Ajouter'))) : h('p', { classe: 'discret' }, 'Tous les modules sont déjà dans cette disposition.'),
+      h('div', { classe: 'rangee' },
+        h('button', { classe: 'bouton', type: 'button', clic: function () {
+          var copie = JSON.parse(JSON.stringify(d));
+          copie.nom = ('Copie de ' + d.nom).slice(0, 60);
+          copie.id = P.idDisposition(copie.nom, dispositions.liste.map(function (x) { return x.id; }));
+          dispositions.liste.push(copie);
+          enregistrerDispositions();
+          brouillonNom = null;
+          choisirDisposition(copie.id);
+          edition = true; afficher();
+        } }, 'Nouvelle disposition, copie de celle-ci'),
+        dispositions.liste.length > 1 && !suppressionOuverte ? h('button', { classe: 'bouton', type: 'button', clic: function () { suppressionOuverte = true; afficher(); } }, 'Supprimer cette disposition…') : null),
+      suppressionOuverte ? h('div', { classe: 'confirmation' },
+        h('p', {}, 'Supprimer la disposition « ' + d.nom + ' » ? Ses modules et leurs réglages seront perdus. Les données du dépôt ne changent pas.'),
+        h('div', { classe: 'rangee' },
+          h('button', { classe: 'bouton plein', type: 'button', clic: function () {
+            dispositions.liste = dispositions.liste.filter(function (x) { return x.id !== d.id; });
+            dispositions = P.lireDispositions(JSON.stringify(dispositions));
+            suppressionOuverte = false; edition = false;
+            enregistrerDispositions(); aller('tableau');
+          } }, 'Oui, supprimer « ' + d.nom + ' »'),
+          h('button', { classe: 'bouton', type: 'button', clic: function () { suppressionOuverte = false; afficher(); } }, 'Annuler'))) : null,
+      h('p', { classe: 'discret' }, 'Glisse un module par « Glisser », ou utilise « Avancer » et « Reculer ». Tout est gardé dans ce navigateur seulement : chaque appareil a ses propres dispositions.'));
+  }
+
+  function vueTableau() {
+    if (fenetre) return vueFenetre();
+    var d = dispositionActive();
+    var vivantes = fenetresVivantes();
+    vivantesAffichees = Object.keys(vivantes).sort().join('|');
+    return [
+      h('div', { classe: 'tete-tableau' },
+        entete(d.nom, reglages.proprietaire + '/' + reglages.depot),
+        h('button', { classe: 'bouton' + (edition ? ' plein' : ''), type: 'button', clic: function () {
+          edition = !edition; brouillonNom = null; suppressionOuverte = false; afficher();
+        } }, edition ? 'Terminer' : 'Modifier la disposition')),
+      blocRetour('disposition'),
+      edition ? carteDisposition(d) : null,
+      d.modules.length ? h('div', { classe: 'grille-modules' + (edition ? ' en-edition' : '') }, d.modules.map(function (m, i) { return blocModule(d, m, i, vivantes); }))
+        : vide('Cette disposition est vide. « Modifier la disposition », puis « Ajouter un module ».')
+    ];
+  }
+
+  // Une fenêtre détachée : un seul module, qui suit ses réglages dans la disposition.
+  function vueFenetre() {
+    var d = dispositionParId(fenetre.disposition);
+    var m = moduleDe(d, fenetre.type);
+    if (ramene) return [h('p', { classe: 'succes' }, 'Ce module est revenu dans la fenêtre principale. Tu peux fermer cette fenêtre.')];
+    if (!m) return [h('p', { classe: 'erreur' }, 'Ce module n\'est plus dans la disposition « ' + (d ? d.nom : fenetre.disposition) + ' ». Tu peux fermer cette fenêtre.')];
+    return [blocModule(d, m, d.modules.indexOf(m), {})];
+  }
+
+  // ---------- Glisser un module avec la souris ou le doigt ----------
+  // Le module est posé avant ou après celui qui est sous le pointeur, selon la moitié visée.
+
+  function commencerGlisser(ev, de) {
+    if (ev.pointerType === 'mouse' && ev.button !== 0) return;
+    ev.preventDefault();
+    var poignee = ev.currentTarget;
+    var module = poignee.closest('.module');
+    var grille = module.parentNode;
+    var cible = null;
+    glisser = { de: de, vers: de };
+    module.classList.add('deplace');
+    try { poignee.setPointerCapture(ev.pointerId); } catch (x) { /* sans capture, le glisser marche tant que le pointeur reste sur la page */ }
+    var nettoyer = function () {
+      if (cible) cible.classList.remove('cible-avant', 'cible-apres');
+      cible = null;
+    };
+    var bouger = function (e) {
+      var x = e.clientX, y = e.clientY, large = grille.getBoundingClientRect().width;
+      if (y < 60) window.scrollBy(0, -16); else if (y > window.innerHeight - 60) window.scrollBy(0, 16);
+      nettoyer();
+      Array.prototype.forEach.call(grille.children, function (el) {
+        var r = el.getBoundingClientRect();
+        if (el === module || x < r.left || x > r.right || y < r.top || y > r.bottom) return;
+        var i = Number(el.getAttribute('data-index'));
+        var apres = r.width > large * 0.9 ? y > r.top + r.height / 2 : x > r.left + r.width / 2;
+        var vers = i + (apres ? 1 : 0);
+        if (vers > de) vers--;
+        glisser.vers = vers;
+        cible = el;
+        el.classList.add(apres ? 'cible-apres' : 'cible-avant');
+      });
+    };
+    var finir = function (garder) {
+      poignee.removeEventListener('pointermove', bouger);
+      poignee.removeEventListener('pointerup', lacher);
+      poignee.removeEventListener('pointercancel', annuler);
+      nettoyer();
+      module.classList.remove('deplace');
+      var g = glisser;
+      glisser = null;
+      if (garder && g.vers !== g.de) modifierDisposition(function (x) { x.modules = P.deplacer(x.modules, g.de, g.vers); });
+      else if (affichageEnAttente) afficher();
+    };
+    var lacher = function () { finir(true); };
+    var annuler = function () { finir(false); };
+    poignee.addEventListener('pointermove', bouger);
+    poignee.addEventListener('pointerup', lacher);
+    poignee.addEventListener('pointercancel', annuler);
   }
 
   function vueDecision(dec) {
@@ -1262,23 +1614,10 @@
   }
 
   function vueIdees() {
-    var cle = 'idee';
-    var envoi = !!envois[cle];
-    var liste = donnees.idees.slice().reverse();
     return [
       entete('Idées', 'Notées dans pilotage/idees.md, sur la branche principale.'),
-      h('section', { classe: 'carte' },
-        h('h2', {}, 'Noter une idée'),
-        peutEcrire() ? [
-          h('div', { classe: 'champ' },
-            h('label', { for: 'idee' }, 'Ton idée'),
-            h('textarea', { id: 'idee', rows: '3', disabled: envoi, 'sur:input': function (ev) { brouillonIdee = ev.target.value; } }, brouillonIdee)),
-          blocRetour(cle),
-          h('div', {}, h('button', { classe: 'bouton plein', type: 'button', disabled: envoi, clic: noterIdee }, envoi ? 'Envoi…' : 'Noter l\'idée'))
-        ] : h('p', {}, 'Pour noter une idée d\'ici, ajoute un jeton d\'écriture dans les réglages.')),
-      carte('Les idées, la plus récente en haut', '', liste.map(function (i) {
-        return h('div', { classe: 'ligne' }, h('div', { classe: 'corps' }, h('div', { classe: 'libre' }, i.texte), i.date ? h('div', { classe: 'detail' }, i.date) : null));
-      }), 'Aucune idée notée pour l\'instant.')
+      h('section', { classe: 'carte' }, h('h2', {}, 'Noter une idée'), formulaireIdee()),
+      h('section', { classe: 'carte' }, h('h2', {}, 'Les idées, la plus récente en haut'), lignesIdees())
     ];
   }
 
@@ -1311,7 +1650,7 @@
           h('button', { classe: 'bouton plein', type: 'button', clic: function () {
             reglages.proprietaire = lire('r-proprietaire'); reglages.depot = lire('r-depot'); reglages.jeton = lire('r-jeton'); reglages.jetonEcriture = lire('r-jeton-ecriture');
             var garde = enregistrerReglages();
-            vue = 'aujourdhui';
+            vue = 'tableau';
             charger().then(function () { if (!garde) { erreur = 'Ce navigateur refuse de garder les réglages : il faudra les ressaisir à la prochaine ouverture.'; afficher(); } });
           } }, 'Enregistrer et charger'),
           h('button', { classe: 'bouton', type: 'button', clic: function () {
@@ -1331,7 +1670,22 @@
               'sur:input': function (ev) { reglages[r[0]] = Number(ev.target.value); appliquerTheme(); },
               'sur:change': function () { enregistrerReglages(); } }));
         }),
-        h('p', { classe: 'discret' }, 'À gauche, plus doux et plus gris. À droite, plus lumineux. Les choix sont gardés dans ce navigateur.')),
+        h('p', { classe: 'discret' }, 'À gauche, plus doux et plus gris. À droite, plus lumineux. Les choix sont gardés dans ce navigateur. Un module peut avoir son propre thème : « Modifier la disposition », puis « Thème ».')),
+      h('section', { classe: 'carte' },
+        h('h2', {}, 'Dispositions'),
+        h('p', {}, 'Ce navigateur garde ' + dispositions.liste.length + (dispositions.liste.length > 1 ? ' dispositions' : ' disposition') + ' : ' +
+          dispositions.liste.map(function (d) { return d.nom; }).join(', ') + '. Elles ne sont pas partagées avec tes autres appareils.'),
+        blocRetour('retablir'),
+        retablirOuvert ? h('div', { classe: 'confirmation' },
+          h('p', {}, 'Remettre les cinq dispositions d\'origine (Aujourd\'hui, Conception, Construction, Revue de la semaine, Téléphone) ? Tes dispositions et tes réglages de modules seront perdus dans ce navigateur.'),
+          h('div', { classe: 'rangee' },
+            h('button', { classe: 'bouton plein', type: 'button', clic: function () {
+              dispositions = P.dispositionsParDefaut(); retablirOuvert = false;
+              retour('retablir', enregistrerDispositions() ? 'Les dispositions d\'origine sont revenues.' : 'Ce navigateur refuse de garder les dispositions.', 'ok');
+              afficher();
+            } }, 'Oui, remettre les dispositions d\'origine'),
+            h('button', { classe: 'bouton', type: 'button', clic: function () { retablirOuvert = false; afficher(); } }, 'Annuler')))
+          : h('div', {}, h('button', { classe: 'bouton', type: 'button', clic: function () { retablirOuvert = true; delete retours.retablir; afficher(); } }, 'Remettre les dispositions d\'origine…'))),
       h('section', { classe: 'carte' },
         h('h2', {}, 'Ce que fait cette version'),
         h('ul', {},
@@ -1340,6 +1694,7 @@
           h('li', {}, 'Elle n\'écrase jamais un fichier changé entre-temps : GitHub refuse, et elle te le dit.'),
           h('li', {}, '« Lancer… » sur une tâche démarre le programme GitHub « Lancer une session » du dépôt de pilotage, qui crée la session sur ton abonnement Claude. « Ouvrir dans Claude » l\'ouvre ensuite dans sa propre fenêtre.'),
           h('li', {}, '« Préciser… » sur une tâche ouvre sa fiche : un texte et des pièces jointes pour la session, dans pilotage/fiches/, sur la branche principale. Le nom de la tâche et son produit s\'y changent aussi.'),
+          h('li', {}, 'L\'accueil est fait de modules, rangés en dispositions. « Modifier la disposition » permet de les déplacer, de changer leur taille et leur thème, d\'en ajouter ou d\'en retirer. « Détacher » ouvre un module dans sa propre fenêtre, pour le second écran.'),
           h('li', {}, 'Les jetons restent dans ce navigateur et ne sont envoyés qu\'à api.github.com.'),
           h('li', {}, 'L\'état d\'une session arrive à chaque fin de tour, pas en direct.'),
           h('li', {}, 'Elle vérifie GitHub toutes les 20 secondes tant que la page est visible, et se met à jour seule quand quelque chose a bougé.'),
@@ -1361,18 +1716,16 @@
     if (vue === 'sessions') return [entete('Sessions', 'Une ligne par branche qui a un fichier d\'état.'), carte('Toutes les sessions', '', donnees.sessions.map(ligneSession), 'Aucune session.')];
     if (vue === 'fusions') return [entete('Fusions', 'Les demandes de fusion ouvertes. Toi seul les acceptes.'), carte('À relire', '', listeAvecRetour('fusions', donnees.fusions.map(ligneFusion), 'Aucune fusion ouverte.'))];
     if (vue === 'passations') return [entete('Passations', 'Une note par fin de session.'),
-      carte('Dernière note', '', donnees.derniere ? [h('p', { classe: 'discret' }, donnees.passations[0].nom), texteMarkdown(donnees.derniere)] : null, 'Aucune note pour l\'instant.'),
-      carte('Toutes les notes', '', donnees.passations.map(function (p) {
-        return h('div', { classe: 'ligne' }, h('div', { classe: 'corps' }, h('div', { classe: 'nom' }, p.nom), h('div', { classe: 'detail' }, 'Branche ' + p.branche)), lienExterne(p.url, 'Ouvrir sur GitHub'));
-      }), 'Aucune note.')];
-    if (vue === 'lecons') return [entete('Leçons', 'Les pièges déjà rencontrés.'),
-      carte('Toutes les leçons', '', donnees.lecons.map(function (l) {
-        return h('div', { classe: 'ligne' }, h('div', { classe: 'corps' }, h('div', { classe: 'nom' }, l.nom)), lienExterne(l.url, 'Ouvrir sur GitHub'));
-      }), 'Aucune leçon pour l\'instant.')];
-    return vueAujourdhui();
+      h('section', { classe: 'carte' }, h('h2', {}, 'Dernière note'), contenuDerniere()),
+      h('section', { classe: 'carte' }, h('h2', {}, 'Toutes les notes'), lignesPassations())];
+    if (vue === 'lecons') return [entete('Leçons', 'Les pièges déjà rencontrés.'), h('section', { classe: 'carte' }, h('h2', {}, 'Toutes les leçons'), lignesLecons())];
+    return vueTableau();
   }
 
   function aller(v) {
+    if (v !== 'tableau') { edition = false; brouillonNom = null; suppressionOuverte = false; }
+    if (v !== 'reglages') retablirOuvert = false;
+    menuOuvert = false;
     if (v !== 'decider') decisionOuverte = null;
     if (v !== 'taches') { ficheOuverte = null; retraitOuvert = null; }
     retours = {}; fusionOuverte = null; lancementOuvert = null;
@@ -1395,25 +1748,86 @@
     } else afficher();
   }
 
+  function compteMenu(r) {
+    if (donnees && r === 'decider' && enAttente().length) return enAttente().length;
+    if (donnees && r === 'fusions' && donnees.fusions.length) return donnees.fusions.length;
+    return null;
+  }
+
+  function boutonMenu(texte, actif, clic, compte) {
+    return h('button', { type: 'button', 'aria-current': actif ? 'page' : null, clic: clic },
+      texte, compte ? h('span', { classe: 'pastille ambre' }, String(compte)) : null);
+  }
+
+  function afficherMenu() {
+    var menu = document.getElementById('menu-liens');
+    menu.textContent = '';
+    var active = dispositionActive();
+    ajouter(menu, [
+      h('div', { classe: 'menu-titre', id: 'titre-dispositions' }, 'Dispositions'),
+      h('div', { classe: 'menu-groupe', role: 'group', 'aria-labelledby': 'titre-dispositions' }, dispositions.liste.map(function (d) {
+        return boutonMenu(d.nom, vue === 'tableau' && d.id === active.id, function () { choisirDisposition(d.id); });
+      })),
+      h('div', { classe: 'menu-titre', id: 'titre-rubriques' }, 'Rubriques'),
+      h('div', { classe: 'menu-groupe', role: 'group', 'aria-labelledby': 'titre-rubriques' }, RUBRIQUES.map(function (r) {
+        return boutonMenu(r[1], vue === r[0], function () { decisionOuverte = null; ficheOuverte = null; aller(r[0]); }, compteMenu(r[0]));
+      }))
+    ]);
+    document.querySelector('.menu').classList.toggle('ouvert', menuOuvert);
+    // Sur le téléphone : la barre d'onglets en bas, et « Plus » qui ouvre le menu complet.
+    var onglets = document.getElementById('onglets');
+    onglets.textContent = '';
+    [['tableau', 'Accueil'], ['decider', 'À décider'], ['idees', 'Idées'], ['taches', 'Tâches']].forEach(function (o) {
+      onglets.appendChild(boutonMenu(o[1], !menuOuvert && vue === o[0], function () { decisionOuverte = null; ficheOuverte = null; aller(o[0]); }, compteMenu(o[0])));
+    });
+    onglets.appendChild(h('button', { type: 'button', 'aria-expanded': menuOuvert ? 'true' : 'false', 'aria-controls': 'menu-liens', clic: function () {
+      menuOuvert = !menuOuvert; afficherMenu();
+      if (menuOuvert) { var b = document.querySelector('#menu-liens button'); if (b) b.focus(); window.scrollTo(0, 0); }
+    } }, 'Plus'));
+  }
+
   function afficher() {
     nomsUtilises = {};
     affichageEnAttente = false;
     dernierAffichage = Date.now();
-    var menu = document.getElementById('menu-liens');
-    menu.textContent = '';
-    RUBRIQUES.forEach(function (r) {
-      var compte = null;
-      if (donnees && r[0] === 'decider' && enAttente().length) compte = enAttente().length;
-      if (donnees && r[0] === 'fusions' && donnees.fusions.length) compte = donnees.fusions.length;
-      menu.appendChild(h('button', { type: 'button', 'aria-current': vue === r[0] ? 'page' : null, clic: function () { decisionOuverte = null; ficheOuverte = null; aller(r[0]); } },
-        r[1], compte ? h('span', { classe: 'pastille ambre' }, String(compte)) : null));
-    });
+    if (fenetre) {
+      var dm = dispositionParId(fenetre.disposition);
+      var titre = 'Atelier · ' + nomModule(fenetre.type) + (dm ? ' · ' + dm.nom : '');
+      document.title = titre;
+      document.querySelector('.marque').textContent = titre;
+    } else afficherMenu();
     var c = document.getElementById('contenu');
     c.textContent = '';
+    if (fenetre && vue !== 'tableau') c.appendChild(h('div', {}, h('button', { classe: 'lien-bouton', type: 'button', clic: function () { aller('tableau'); } }, 'Retour au module « ' + nomModule(fenetre.type) + ' »')));
     if (erreur) c.appendChild(h('div', { classe: 'erreur', role: 'alert' }, erreur));
     ajouter(c, contenuVue());
     horodater();
   }
+
+  // Une autre fenêtre de l'application a changé les réglages ou les dispositions : on suit.
+  window.addEventListener('storage', function (ev) {
+    if (ev.key === CLE) { reglages = lireReglages(); appliquerTheme(); }
+    else if (ev.key === CLE_DISPO) { dispositions = lireDispositions(); appliquerTheme(); }
+    else if (ev.key === CLE_RAMENER && fenetre) {
+      var r = lireJson(CLE_RAMENER);
+      if (r.cle !== cleFenetre(fenetre.disposition, fenetre.type) || Date.now() - Number(r.a) > VIVANTE) return;
+      ramene = true;
+      clearInterval(battement);
+      window.close();   // n'agit que sur une fenêtre ouverte par l'application ; sinon le message reste affiché
+    } else if (ev.key === CLE_FENETRES) { surveillerFenetres(); return; }
+    else return;
+    if (saisieEnCours()) affichageEnAttente = true; else afficher();
+  });
+
+  if (etroit && etroit.addEventListener) etroit.addEventListener('change', function () { menuOuvert = false; afficher(); });
+
+  var battement = null;
+  if (fenetre) {
+    document.body.classList.add('fenetre-module');
+    signeDeVie(cleFenetre(fenetre.disposition, fenetre.type), true);
+    battement = setInterval(function () { if (!ramene) signeDeVie(cleFenetre(fenetre.disposition, fenetre.type), true); }, BATTEMENT);
+    window.addEventListener('pagehide', function () { signeDeVie(cleFenetre(fenetre.disposition, fenetre.type), false); });
+  } else setInterval(surveillerFenetres, BATTEMENT);
 
   document.getElementById('actualiser').addEventListener('click', function () { charger(); });
   setInterval(veiller, VEILLE);

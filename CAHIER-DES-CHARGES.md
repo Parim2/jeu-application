@@ -23,6 +23,7 @@ Ce qui restera hors de l'application :
 - Un thème clair et un thème sombre, avec une luminosité réglable pour chacun.
 - La mise à jour automatique : une vérification légère toutes les vingt secondes, une relecture seulement si quelque chose a bougé, et les éléments qui glissent vers leur place.
 - La fiche d'une tâche, construite le 15 décembre 2026 : voir la partie 4. Pas encore essayée sur le vrai dépôt.
+- Les modules et les dispositions, construits le 15 décembre 2026 : voir la partie 5. Pas encore essayés par Lucas.
 
 Vérifié par Lucas dans son navigateur, sur le vrai dépôt.
 
@@ -286,13 +287,83 @@ Pas vérifié :
 
 ### 5. Les modules et les dispositions
 
+Construit le 15 décembre 2026. Pas encore essayé par Lucas dans son navigateur.
+
+Ce que demandait le cahier :
+
 - Chaque panneau est un module que Lucas place, agrandit ou retire.
 - Des dispositions enregistrées, au moins trois : conception, construction, revue de la semaine.
 - Un module peut se détacher dans sa propre fenêtre, pour le second écran.
 - Le thème et la luminosité peuvent se choisir module par module.
 - Sur le téléphone : la liste des questions, la lecture d'une question en entier avec toutes ses options, la réponse, et la note d'une idée.
 
-Les maquettes : `https://claude.ai/artifact/TG4y2g9TQzePTE5dKb7qEP`.
+Les maquettes : `https://claude.ai/artifact/TG4y2g9TQzePTE5dKb7qEP`. « Galerie » et « Registre », qui y figurent, ne sont pas construits : aucun fichier du dépôt de pilotage ne les alimente encore.
+
+Décisions de Lucas du 15 décembre 2026 :
+
+- 1A. Les dispositions sont gardées dans la mémoire du navigateur (`localStorage`, la petite réserve où l'application garde déjà les jetons et le thème). Chaque appareil a les siennes, et rien ne s'écrit dans le dépôt. Écartés : un fichier `pilotage/dispositions.json` sur `main` (B : un enregistrement à chaque déplacement), et A avec un copier-coller de la disposition (C, possible plus tard).
+- 2A. Une grille où les modules se suivent dans un ordre, avec une largeur (un tiers, la moitié, deux tiers, toute la ligne) et une hauteur (selon le contenu, moyenne ou grande avec défilement). Écartés : un placement libre avec poignées (B), des colonnes (C).
+- 3A. L'accueil devient le tableau de modules. Le menu gagne une section « Dispositions ». Les rubriques restent des pages entières, et chaque module a « Ouvrir en grand ». Écarté : tout en modules, sans rubriques (B).
+- 4A. « Détacher » ouvre la même page dans sa propre fenêtre, avec ce seul module. Chaque fenêtre lit GitHub elle-même. Écartés : une seule fenêtre qui lit et transmet aux autres (B), la fenêtre « image dans l'image » de Chrome (C).
+- 5A. Chaque module a son thème (comme la page, clair ou sombre) et sa luminosité, rangés dans la disposition. Écartés : un thème par disposition (B), une luminosité commune (C).
+- 6B. Sur un écran de 720 px de large ou moins, la disposition « Téléphone » est choisie d'office, avec une barre d'onglets en bas. Écartés : la même chose sans barre (A), pas de disposition propre (C).
+
+Comment ça marche :
+
+1. Cinq dispositions d'origine :
+
+   | Disposition | Modules |
+   |---|---|
+   | Aujourd'hui | l'ancienne page d'accueil |
+   | Conception | À décider, Noter une idée, Idées, Dernière passation, Leçons |
+   | Construction | Compteurs, Sessions récentes, Fusions à relire, Tâches |
+   | Revue de la semaine | Passations, Leçons, Tâches, Idées, Fusions à relire |
+   | Téléphone | À décider, Noter une idée, Fusions à relire, Sessions récentes |
+
+2. Dix modules en tout : Compteurs, À décider, Sessions récentes, Tâches, Fusions à relire, Dernière passation, Noter une idée, Idées, Passations, Leçons. Un module ne figure qu'une fois par disposition. Les gestes d'écriture (répondre, accepter une fusion, lancer, préciser) marchent dans les modules comme dans les pages.
+3. « Modifier la disposition » montre, sur chaque module, « Glisser », « Avancer », « Reculer », « Retirer », et les choix de largeur, de hauteur et de thème. Hors de ce mode, rien ne se déplace par erreur. Le même cadre permet de renommer la disposition, d'ajouter un module, de copier la disposition et de la supprimer après une confirmation. Les réglages permettent de remettre les dispositions d'origine, après une confirmation.
+4. « Glisser » marche à la souris et au doigt (les événements « pointer » du navigateur, sans bibliothèque). Le module se pose avant ou après celui qui est visé, selon la moitié pointée, et une barre bleue montre la place. « Avancer » et « Reculer » font la même chose au clavier.
+5. La disposition choisie est gardée pour chaque taille d'écran : sur un même appareil, le large et l'étroit ont chacun la leur.
+6. Une mémoire abîmée ou venue d'une ancienne version est réparée à la lecture : ce qui est inconnu ou en double est écarté, et l'application retombe sur les dispositions d'origine plutôt que de casser la page.
+7. « Détacher » ouvre `index.html?disposition=<identifiant>&module=<type>` dans une fenêtre surgissante (« pop-up »). Cette fenêtre :
+   - montre ce seul module, en pleine largeur, avec le thème du module, choisi avant l'affichage pour éviter un éclair ;
+   - fait sa propre vérification toutes les 20 secondes (deux appels à GitHub), comme la fenêtre principale. Trois fenêtres font environ 1 100 appels par heure, sous la limite de 5 000 du jeton ;
+   - donne signe de vie toutes les 4 secondes dans la mémoire du navigateur. Tant que ce signe a moins de 12 secondes, la fenêtre principale montre « Ce module est ouvert dans une autre fenêtre », avec « Ramener ici » ;
+   - se ferme quand on clique « Ramener ici ». Si le navigateur refuse de la fermer, elle le dit ;
+   - suit les changements faits dans l'autre fenêtre (thème, luminosité, dispositions), par l'événement `storage` du navigateur.
+8. La page ne peut pas choisir seule l'écran d'une fenêtre sans une permission spéciale du navigateur : Lucas la glisse une fois sur le second écran. Si le navigateur bloque les fenêtres surgissantes, l'application le dit en français.
+9. Le thème d'un module se calcule comme celui de la page, à partir d'un seul niveau de luminosité (`P.surfaces` dans `lib.js`). Les couleurs de `style.css` s'appliquent désormais à n'importe quel élément qui porte `data-theme`, et plus seulement à la page entière.
+10. Sur le téléphone :
+    - la barre d'onglets en bas : Accueil, À décider (avec le nombre de questions en attente), Idées, Tâches, Plus ;
+    - « Plus » ouvre le menu complet, dispositions et rubriques ;
+    - « Détacher » n'y est pas proposé ;
+    - une question s'ouvre en entier, avec toutes ses options et la réponse, comme avant.
+
+Vérifié face à des faux, le 15 décembre 2026 :
+
+- 34 essais de `lib.js` (6 nouveaux), dont la réparation d'une mémoire abîmée et l'écart de contraste constant d'un thème.
+- 37 essais de la page dans Chromium face à un faux GitHub (9 nouveaux), qui couvrent :
+  - les cinq dispositions et le choix gardé après un rechargement ;
+  - ajouter, retirer, élargir, avancer et reculer un module, sans rien écrire sur GitHub ;
+  - glisser à la souris ;
+  - renommer, copier, supprimer et remettre les dispositions d'origine ;
+  - une mémoire abîmée ;
+  - un module sombre dans une page claire, et l'inverse ;
+  - une fenêtre détachée qui lit GitHub, suit le thème choisi dans l'autre fenêtre, et se ferme par « Ramener ici » ou à la main ;
+  - le téléphone simulé (barre d'onglets, « Plus », une idée notée depuis le module, le mode modification) ;
+  - le thème sombre.
+- Deux contrôles cassés exprès ont bien été attrapés : le thème d'un module ignoré, et une fenêtre détachée qui ne libère pas sa place.
+- Les captures d'écran ont été relues : ordinateur, mode modification, fenêtre détachée, téléphone, thème sombre.
+
+Pas vérifié :
+
+- Dans le navigateur de Lucas (Opera GX) :
+  - l'ouverture d'une fenêtre surgissante ;
+  - sa place retenue sur le second écran ;
+  - la fermeture par « Ramener ici » ;
+  - le suivi entre les fenêtres.
+- Le glisser au doigt sur un vrai téléphone. Seule la souris a été essayée ; au doigt, « Avancer » et « Reculer » ont été essayés sur un téléphone simulé.
+- Safari sur iPhone.
 
 ### 6. Piloter les sessions du PC
 

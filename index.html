@@ -9,14 +9,21 @@
 // Applique le thème avant l'affichage, pour éviter un éclair clair en mode sombre.
 (function () {
   var t = 'auto';
-  try { t = (JSON.parse(localStorage.getItem('atelier.reglages') || '{}') || {}).theme || 'auto'; } catch (e) {}
+  try {
+    t = (JSON.parse(localStorage.getItem('atelier.reglages') || '{}') || {}).theme || 'auto';
+    // Une fenêtre détachée prend le thème de son module, s'il en a un.
+    var q = new URLSearchParams(location.search), d = q.get('disposition'), m = q.get('module');
+    if (d && m) ((JSON.parse(localStorage.getItem('atelier.dispositions') || '{}') || {}).liste || []).forEach(function (x) {
+      if (x && x.id === d) (x.modules || []).forEach(function (y) { if (y && y.type === m && (y.theme === 'clair' || y.theme === 'sombre')) t = y.theme; });
+    });
+  } catch (e) {}
   if (t === 'auto') t = window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches ? 'sombre' : 'clair';
   document.documentElement.setAttribute('data-theme', t);
 })();
 </script>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=Space+Grotesk:wght@500;600&display=swap">
-<link rel="stylesheet" href="style.css?v=9">
+<link rel="stylesheet" href="style.css?v=10">
 </head>
 <body>
 <div class="page">
@@ -29,8 +36,9 @@
     </div>
   </nav>
   <main id="contenu" class="contenu" tabindex="-1"></main>
+  <nav id="onglets" class="onglets" aria-label="Raccourcis"></nav>
 </div>
-<script src="lib.js?v=9"></script>
-<script src="app.js?v=9"></script>
+<script src="lib.js?v=10"></script>
+<script src="app.js?v=10"></script>
 </body>
 </html>

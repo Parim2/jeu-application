@@ -7,6 +7,11 @@ Ce dépôt ne contient que le code de l'application. Les données du projet rest
 ## Ce qu'elle fait
 
 - Elle lit GitHub : tâches, questions, sessions, fusions, passations, leçons, idées.
+- L'accueil est fait de modules, rangés en dispositions : Aujourd'hui, Conception, Construction, Revue de la semaine, Téléphone.
+  - « Modifier la disposition » permet de déplacer un module (en le glissant, ou avec « Avancer » et « Reculer »), de changer sa largeur, sa hauteur, son thème et sa luminosité, d'en ajouter ou d'en retirer.
+  - « Détacher » ouvre un module seul dans sa propre fenêtre, pour le second écran.
+  - Les dispositions sont gardées dans le navigateur de chaque appareil, jamais dans le dépôt.
+  - Sur le téléphone, la disposition « Téléphone » est choisie d'office, avec une barre d'onglets en bas.
 - Avec un jeton d'écriture, elle écrit aussi :
   - la réponse à une question (une option, une note, ou « garder en réflexion »), dans le fichier de la question, sur la branche où il se trouve ;
   - une idée, à la fin de `pilotage/idees.md`, sur la branche principale ;
@@ -37,7 +42,7 @@ Quiconque obtient ce jeton peut modifier le dépôt de pilotage. Sur un appareil
 |---|---|
 | `index.html` | La page |
 | `style.css` | L'apparence |
-| `lib.js` | La lecture des fichiers du dépôt (tâches, questions). Sans page ni réseau, donc facile à tester |
+| `lib.js` | La lecture des fichiers du dépôt (tâches, questions), et les règles des dispositions : modules connus, dispositions d'origine, réparation d'une mémoire abîmée, couleurs d'un thème. Sans page ni réseau, donc facile à tester |
 | `app.js` | Les appels à GitHub, l'écriture et l'affichage |
 | `tests/test-lib.js` | Les essais de `lib.js`, avec Node : `node tests/test-lib.js` |
 | `tests/test-page.js` | Les essais de la page entière dans Chromium piloté par Playwright, face à un faux GitHub : `node tests/test-page.js` |
@@ -63,7 +68,7 @@ Aucune installation, aucune étape de construction : GitHub Pages sert les fichi
 
 ## La suite prévue
 
-Le détail est dans `CAHIER-DES-CHARGES.md` : les modules et les dispositions, les sessions du PC.
+Le détail est dans `CAHIER-DES-CHARGES.md` : les sessions du PC.
 
 La reprise après une fusion ne passe pas par l'application : c'est le programme GitHub « Reprendre après une fusion » du dépôt de pilotage. L'application montre la session lancée comme un lancement fait à la main.
 
@@ -79,7 +84,11 @@ La reprise après une fusion ne passe pas par l'application : c'est le programme
 
 - Le lancement d'une session, dans Chromium face à un faux GitHub : le choix du profil, la demande envoyée à GitHub Actions, « Ouvrir dans Claude », un refus de GitHub, un échec écrit par le programme. Aussi sur un téléphone simulé.
 
+- Les modules et les dispositions, dans Chromium face à un faux GitHub : changer de disposition, ajouter, retirer, élargir et déplacer un module (à la souris et par les boutons), renommer, copier et supprimer une disposition, le thème d'un module, une fenêtre détachée qui lit GitHub, suit les réglages et se ferme. Aussi sur un téléphone simulé et en thème sombre.
+
 ## Ce qui n'a pas été vérifié
+
+- Les modules et les dispositions dans le navigateur de Lucas : la fenêtre détachée dans Opera GX et sur le second écran, et le glisser au doigt sur un vrai téléphone.
 
 - Sur le vrai dépôt : répondre à une question.
 - Sur le vrai dépôt : la fiche d'une tâche (écrire, envoyer une photo, retirer, renommer), et une session qui la lit.

@@ -1,4 +1,4 @@
-:root {
+:root, [data-theme="clair"] {
   --fond: #E6E9EF; --carte: #FFFFFF; --trait: #C5CBD6; --trait-fort: #A3ABBA;
   --texte: #15171C; --texte-2: #343A46; --lien: #1F4FCF;
   --bleu-fond: #E6EEFF; --bleu-texte: #1E40AF;
@@ -9,7 +9,7 @@
   --creux: #DDE1E8; --ombre: 0 1px 2px rgba(16, 24, 40, 0.10), 0 1px 3px rgba(16, 24, 40, 0.06);
   color-scheme: light;
 }
-:root[data-theme="sombre"] {
+[data-theme="sombre"] {
   --fond: #0F1115; --carte: #171A21; --trait: #2A2F3A; --trait-fort: #3A4150;
   --texte: #E8EAF0; --texte-2: #A7AEBD; --lien: #7AA2FF;
   --bleu-fond: #1B2A4D; --bleu-texte: #A9C4FF;
@@ -148,3 +148,83 @@ label.bouton:focus-within { outline: 3px solid var(--lien); outline-offset: 2px;
 ::view-transition-group(*) { animation-duration: 420ms; animation-timing-function: cubic-bezier(0.2, 0.8, 0.2, 1); }
 ::view-transition-old(root), ::view-transition-new(root) { animation-duration: 200ms; }
 @media (prefers-reduced-motion: reduce) { ::view-transition-group(*), ::view-transition-old(*), ::view-transition-new(*) { animation: none !important; } }
+
+/* ---------- Modules et dispositions (partie 5) ---------- */
+/* Le menu : deux groupes, les dispositions puis les rubriques. */
+.menu-titre { font-size: 12px; font-weight: 600; letter-spacing: 0.04em; text-transform: uppercase; color: var(--texte-2); padding: 12px 12px 4px; }
+.menu-groupe { display: flex; flex-direction: column; gap: 4px; }
+.onglets { display: none; }
+
+/* La grille : douze colonnes ; un module en prend 4, 6, 8 ou 12. Les modules se suivent, rien ne se chevauche. */
+.tete-tableau { display: flex; flex-wrap: wrap; gap: 12px 16px; align-items: flex-end; justify-content: space-between; }
+.grille-modules { display: grid; grid-template-columns: repeat(12, minmax(0, 1fr)); gap: 16px; align-items: stretch; }
+.module { grid-column: span 6; color: var(--texte); background: var(--carte); }
+.module.largeur-tiers { grid-column: span 4; }
+.module.largeur-moitie { grid-column: span 6; }
+.module.largeur-deux-tiers { grid-column: span 8; }
+.module.largeur-pleine { grid-column: 1 / -1; }
+.module.hauteur-moyenne .module-corps { max-height: 360px; overflow: auto; }
+.module.hauteur-grande .module-corps { max-height: 640px; overflow: auto; }
+.module-corps { display: flex; flex-direction: column; gap: 12px; min-width: 0; }
+.module-tete { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 4px 12px; }
+.module-actions { display: flex; flex-wrap: wrap; gap: 0 8px; }
+.module-actions .lien-bouton { min-height: 36px; font-size: 13px; }
+.module[data-type="compteurs"] .compteur { box-shadow: none; background: var(--creux); }
+.module[data-type="compteurs"] .compteur.alerte { background: var(--ambre-clair); }
+.detache-ici { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; color: var(--texte-2); border: 1px dashed var(--trait-fort); border-radius: 10px; padding: 14px; }
+.module.detache { background: var(--creux); }
+
+/* Le mode « Modifier la disposition ». */
+.reglages-disposition .bas { display: flex; align-items: flex-end; }
+.champ.etroit { flex: 1 1 240px; max-width: 420px; }
+.module-reglages { display: flex; flex-direction: column; gap: 8px; padding: 10px; border: 1px solid var(--trait); border-radius: 10px; background: var(--creux); }
+.rangee.serree { gap: 8px; }
+.reglage { display: flex; flex-direction: column; gap: 2px; font-size: 12px; font-weight: 600; color: var(--texte-2); flex: 1 1 120px; min-width: 0; }
+.reglage select { min-height: 40px; border-radius: 6px; border: 1px solid var(--champ-trait); background: var(--carte); color: var(--texte); padding: 0 6px; font-size: 13px; width: 100%; }
+.reglage input[type="range"] { accent-color: var(--lien); width: 100%; max-width: 320px; min-height: 32px; }
+.reglage.large { flex-basis: 100%; }
+.poignee { cursor: grab; touch-action: none; gap: 6px; }
+.poignee .points { width: 10px; height: 16px; background-image: radial-gradient(currentColor 1.5px, transparent 1.6px); background-size: 5px 5px; }
+.en-edition .module { outline: 1px dashed var(--trait-fort); outline-offset: 3px; }
+.module.deplace { opacity: 0.5; }
+.module.cible-avant { box-shadow: -6px 0 0 0 var(--lien); }
+.module.cible-apres { box-shadow: 6px 0 0 0 var(--lien); }
+.module.largeur-pleine.cible-avant { box-shadow: 0 -6px 0 0 var(--lien); }
+.module.largeur-pleine.cible-apres { box-shadow: 0 6px 0 0 var(--lien); }
+
+/* Une fenêtre détachée : un seul module, sans le menu. */
+.fenetre-module .menu { flex: 1 1 100%; flex-direction: row; flex-wrap: wrap; align-items: center; gap: 8px 16px; padding: 8px 16px; border-right: 0; border-bottom: 1px solid var(--trait); }
+.fenetre-module .marque { padding: 0; font-size: 16px; flex: 1 1 200px; }
+.fenetre-module .menu-liens, .fenetre-module .onglets { display: none !important; }
+.fenetre-module .menu-pied { margin: 0; padding: 0; border: 0; flex-direction: row; align-items: center; }
+.fenetre-module .contenu { padding: 16px; }
+/* Une page courte ne doit pas étirer la barre du haut sur toute la hauteur. */
+.fenetre-module .page { align-content: flex-start; }
+
+/* Sur un écran moyen, un tiers devient une moitié. */
+@media (max-width: 1100px) {
+  .module.largeur-tiers { grid-column: span 6; }
+  .module.largeur-deux-tiers { grid-column: span 6; }
+}
+/* Sur le téléphone : une colonne, le menu derrière « Plus », et la barre d'onglets en bas. */
+@media (max-width: 720px) {
+  .page { align-content: flex-start; }
+  .grille-modules { grid-template-columns: minmax(0, 1fr); }
+  .module, .module.largeur-tiers, .module.largeur-moitie, .module.largeur-deux-tiers { grid-column: 1 / -1; }
+  .module.cible-avant { box-shadow: 0 -6px 0 0 var(--lien); }
+  .module.cible-apres { box-shadow: 0 6px 0 0 var(--lien); }
+  .menu { flex-direction: row; flex-wrap: wrap; align-items: center; }
+  .menu .marque { flex: 1 1 auto; padding: 4px 8px; }
+  .menu .menu-pied { margin-top: 0; border-top: 0; padding: 0 8px; }
+  .menu-liens { display: none; }
+  .menu.ouvert .menu-liens { display: flex; flex: 1 1 100%; flex-direction: column; overflow: visible; order: 3; }
+  .menu.ouvert .menu-groupe { flex-direction: row; flex-wrap: wrap; }
+  .menu.ouvert .menu-liens button { white-space: normal; flex: 1 1 140px; border: 1px solid var(--trait); }
+  .contenu { padding-bottom: calc(96px + env(safe-area-inset-bottom)); }
+  .onglets { display: flex; position: fixed; left: 0; right: 0; bottom: 0; z-index: 10; background: var(--carte); border-top: 1px solid var(--trait);
+    padding: 4px 4px calc(4px + env(safe-area-inset-bottom)); gap: 2px; }
+  .onglets button { flex: 1 1 0; min-width: 0; min-height: 52px; border: 0; border-radius: 8px; background: none; color: var(--texte); font-size: 13px; font-weight: 600;
+    display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px; cursor: pointer; padding: 2px; }
+  .onglets button[aria-current="page"], .onglets button[aria-expanded="true"] { background: var(--bleu-fond); color: var(--bleu-texte); }
+  .onglets .pastille { font-size: 11px; padding: 0 6px; }
+}
