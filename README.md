@@ -61,7 +61,9 @@ Aucune installation, aucune étape de construction : GitHub Pages sert les fichi
 
 ## La suite prévue
 
-Le détail est dans `CAHIER-DES-CHARGES.md` : la reprise après une fusion, les modules et les dispositions, les sessions du PC.
+Le détail est dans `CAHIER-DES-CHARGES.md` : préciser une tâche avant de la lancer, les modules et les dispositions, les sessions du PC.
+
+La reprise après une fusion ne passe pas par l'application : c'est le programme GitHub « Reprendre après une fusion » du dépôt de pilotage. L'application montre la session lancée comme un lancement fait à la main.
 
 ## Ce qui a été vérifié
 
