@@ -69,11 +69,11 @@ Le détail est dans `CAHIER-DES-CHARGES.md` : la reprise après une fusion, les 
 - L'écriture, dans Chromium face à un faux GitHub : répondre, garder en réflexion, noter une idée, changer un état, accepter une fusion, et les refus quand un fichier ou une branche a changé entre-temps. Aussi sur un écran de téléphone simulé et en thème sombre.
 - Les fonctions d'écriture de `lib.js`, sur le modèle de question et le fichier des tâches du vrai dépôt.
 
-- Sur le vrai dépôt, par Lucas : noter une idée (ordinateur et téléphone), changer l'état d'une tâche (téléphone).
+- Sur le vrai dépôt, par Lucas : noter une idée (ordinateur et téléphone), changer l'état d'une tâche (téléphone), accepter une fusion, et lancer une session puis l'ouvrir dans Claude (le 15 décembre 2026, profil `sonnet-moyen`).
 
 - Le lancement d'une session, dans Chromium face à un faux GitHub : le choix du profil, la demande envoyée à GitHub Actions, « Ouvrir dans Claude », un refus de GitHub, un échec écrit par le programme. Aussi sur un téléphone simulé.
 
 ## Ce qui n'a pas été vérifié
 
-- Sur le vrai dépôt : répondre à une question, accepter une fusion depuis l'application.
-- Le lancement d'une session avec le vrai GitHub et le vrai Claude : jamais essayé.
+- Sur le vrai dépôt : répondre à une question.
+- Les profils autres que `sonnet-moyen`.
