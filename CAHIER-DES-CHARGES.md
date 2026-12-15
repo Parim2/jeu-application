@@ -47,8 +47,9 @@ Vérifié par Lucas sur le vrai dépôt :
 
 - Le 6 décembre : noter une idée, depuis l'ordinateur et depuis le téléphone.
 - Le 10 décembre : changer l'état d'une tâche, depuis le téléphone. Seule la case d'état a changé dans `pilotage/taches.md`.
+- Le 15 décembre : accepter une fusion depuis l'application (n° 7 du dépôt de pilotage).
 
-Pas encore vérifié sur le vrai dépôt : répondre à une question (aucune n'attendait), accepter une fusion depuis l'application (les deux premières ont été fusionnées sur GitHub).
+Pas encore vérifié sur le vrai dépôt : répondre à une question (aucune n'attendait).
 
 ## Les règles à respecter
 
@@ -69,7 +70,7 @@ Livré : voir « Ce qui existe ». Restent deux essais sur le vrai dépôt : ré
 
 ### 2. Lancer une session par tâche
 
-Construit le 10 décembre 2026, pas encore essayé avec le vrai GitHub ni le vrai Claude.
+Construit le 10 décembre 2026. Essayé avec succès par Lucas le 15 décembre 2026, sur le vrai dépôt, avec le profil `sonnet-moyen` (voir plus bas).
 
 Décisions de Lucas du 10 décembre 2026 :
 
@@ -112,12 +113,25 @@ Vérifié le 10 décembre 2026 par un appel sans jeton, qui ne peut rien lancer 
 
 Vérifié face à des faux : l'application dans Chromium face à un faux GitHub (choix du profil, envoi, « Ouvrir dans Claude », refus, échec, téléphone), et le script du programme face à un faux serveur Claude et un faux dépôt Git (sept cas).
 
+Vérifié par Lucas le 15 décembre 2026, sur le vrai dépôt, depuis son ordinateur :
+
+- Le droit Actions en écriture du jeton d'écriture suffit pour démarrer le programme, et GitHub accepte cet appel depuis le navigateur.
+- Le programme retrouve le secret par son nom calculé, appelle le déclencheur et écrit la ligne de `pilotage/lancements.md` avec l'adresse de la session.
+- Une tâche planifiée peut n'avoir qu'un déclencheur « API », sans horaire : on choisit « API » à la place de « Planification ».
+- Le jeton s'affiche juste après la création du déclencheur. L'identifiant `trig_…` se lit dans l'adresse d'appel de la tâche planifiée.
+- « Ouvrir dans Claude » ouvre la session dans sa propre fenêtre. Le modèle et l'effort sont ceux du profil (Sonnet 5.5, moyen).
+- La session a trouvé la tâche, écrit sa passation et poussé sa branche. Son fichier d'état est arrivé dans « Sessions ».
+
+Ce que l'essai a appris :
+
+- L'adresse renvoyée commence par `https://claude.ai/code/cse_…`, et non `session_…` comme dans la documentation. L'application l'accepte : elle ne contrôle que le début, `https://claude.ai/`.
+- La session n'a pas ouvert de demande de fusion : elle a compris « fusion proposée » comme « laisser Lucas fusionner ». La consigne et les règles du dépôt de pilotage le disent désormais clairement. La consigne corrigée doit être recollée dans chaque tâche planifiée.
+
 Pas vérifié :
 
-- L'appel direct au déclencheur depuis un vrai navigateur (bloqué par le réseau de la session de vérification).
-- La documentation de GitHub, qui n'était pas joignable : le nom exact du droit du jeton pour démarrer un programme (Actions en écriture, d'après l'usage connu), les minutes gratuites, et le choix d'un secret par son nom calculé (`secrets[...]`).
-- Le CORS de GitHub pour cet appel. Il est déduit, pas vérifié : l'application écrit déjà vers la même adresse depuis le navigateur.
-- Qu'une tâche planifiée puisse n'avoir qu'un déclencheur « API », sans horaire. Que Haiku propose un réglage d'effort. Que Fable ne demande pas de crédits d'usage payants sur l'abonnement de Lucas.
+- Les minutes gratuites de GitHub Actions et ce qui se passe une fois épuisées (documentation de GitHub non joignable depuis la session).
+- Que Haiku propose un réglage d'effort. Que Fable ne demande pas de crédits d'usage payants sur l'abonnement de Lucas.
+- Les sept autres profils : ils n'ont pas encore de tâche planifiée.
 
 ### 3. La reprise après une fusion
 
