@@ -121,6 +121,18 @@ button:disabled, input:disabled, textarea:disabled, select:disabled { opacity: 0
 .confirmation.lancement .choix-etat { margin-top: 0; }
 .confirmation.lancement .rangee { gap: 8px; }
 .vide { color: var(--texte-2); font-size: 14px; }
+/* La fiche d'une tâche : sa pastille sous la tâche, ses pièces jointes, l'envoi de fichiers. */
+.bloc-fiche { margin-top: 8px; display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.ligne.piece { padding: 8px 10px; }
+.apercu { width: 56px; height: 56px; flex: none; border-radius: 6px; border: 1px solid var(--trait); background: var(--creux); object-fit: cover; }
+.apercu.fichier { display: inline-flex; align-items: center; justify-content: center; font-size: 12px; font-weight: 600; color: var(--texte-2); }
+.apercu.absent { visibility: hidden; }
+.confirmer-retrait { flex: 1 1 100%; align-items: center; gap: 8px; }
+.confirmer-retrait span { font-weight: 600; font-size: 14px; overflow-wrap: anywhere; }
+input.cache { position: absolute; width: 1px; height: 1px; opacity: 0; overflow: hidden; pointer-events: none; }
+label.bouton { position: relative; }
+label.bouton.inactif { opacity: 0.6; pointer-events: none; }
+label.bouton:focus-within { outline: 3px solid var(--lien); outline-offset: 2px; }
 
 @media (max-width: 720px) {
   .menu { border-right: 0; border-bottom: 1px solid var(--trait); padding: 12px; }

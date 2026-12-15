@@ -225,50 +225,179 @@
     }
 
     // 2. Les deux sections de Lucas.
-    var corps = function (texte, vide) {
-      var l = String(texte || '').split(/\r?\n/).map(function (x) { return proteger(x.replace(/\s+$/, '')); });
-      while (l.length && !l[0].trim()) l.shift();
-      while (l.length && !l[l.length - 1].trim()) l.pop();
-      return l.length ? l : [vide];
-    };
-    if (r.reponse !== null && r.reponse !== undefined) remplacerSection(lignes, 'reponse', 'Réponse de Lucas', corps(r.reponse, '(vide tant que Lucas n\'a pas répondu)'));
-    remplacerSection(lignes, 'notes', 'Notes de Lucas', corps(r.notes, '(vide)'));
+    if (r.reponse !== null && r.reponse !== undefined) remplacerSection(lignes, 'reponse', 'Réponse de Lucas', corpsLibre(r.reponse, '(vide tant que Lucas n\'a pas répondu)'));
+    remplacerSection(lignes, 'notes', 'Notes de Lucas', corpsLibre(r.notes, '(vide)'));
 
     while (lignes.length && !lignes[lignes.length - 1].trim()) lignes.pop();
     return lignes.join(fin) + fin;
+  }
+
+  // Le corps d'une section écrite par Lucas : ses lignes, protégées, sans lignes vides autour.
+  function corpsLibre(texte, vide) {
+    var l = String(texte || '').split(/\r?\n/).map(function (x) { return proteger(x.replace(/\s+$/, '')); });
+    while (l.length && !l[0].trim()) l.shift();
+    while (l.length && !l[l.length - 1].trim()) l.pop();
+    return l.length ? l : [vide];
   }
 
   function cellulesBrutes(ligne) {
     return ligne.trim().replace(/^\|/, '').replace(/\|$/, '').split('|');
   }
 
-  // Change l'état d'une tâche dans le tableau de pilotage/taches.md.
-  // « ancien » est l'état que Lucas voyait : s'il a changé entre-temps, rien n'est écrit.
-  function changerEtatTache(md, nom, ancien, nouveau) {
-    var fin = finDeLigne(String(md || ''));
+  // Trouve la ligne d'une tâche dans le tableau de pilotage/taches.md.
+  // Rend les lignes du fichier, le numéro de la ligne de la tâche et le rang de chaque colonne.
+  function trouverTache(md, nom, quoi) {
     var lignes = String(md || '').split(/\r?\n/);
     var tableau = [];
     lignes.forEach(function (l, i) { if (/^\s*\|/.test(l)) tableau.push(i); });
     if (tableau.length < 2) throw erreur('Le tableau des tâches est introuvable dans pilotage/taches.md.', 'introuvable');
     var titres = cellulesBrutes(lignes[tableau[0]]).map(function (t) { return sansAccent(t).trim(); });
-    var colTache = titres.indexOf('tache'), colEtat = titres.indexOf('etat');
-    if (colTache < 0 || colEtat < 0) throw erreur('Le tableau des tâches n\'a pas de colonne « Tâche » ou « État ».', 'introuvable');
-    var trouvees = tableau.slice(1).filter(function (i) {
-      return texteSimple(cellulesBrutes(lignes[i])[colTache]) === nom;
-    });
+    var col = { tache: titres.indexOf('tache'), etat: titres.indexOf('etat'), produit: titres.indexOf('produit') };
+    if (col.tache < 0 || col.etat < 0) throw erreur('Le tableau des tâches n\'a pas de colonne « Tâche » ou « État ».', 'introuvable');
+    var rangs = tableau.slice(1).filter(function (i) { return !/^\s*\|?[\s|:-]*$/.test(lignes[i]); });
+    var trouvees = rangs.filter(function (i) { return texteSimple(cellulesBrutes(lignes[i])[col.tache]) === nom; });
     if (!trouvees.length) throw erreur('La tâche « ' + nom + ' » n\'est plus dans pilotage/taches.md.', 'introuvable');
-    if (trouvees.length > 1) throw erreur('Plusieurs tâches s\'appellent « ' + nom + ' » : change l\'état directement dans le fichier.', 'ambigu');
-    var i = trouvees[0];
-    var cellules = cellulesBrutes(lignes[i]);
-    var courant = (texteSimple(cellules[colEtat]) || 'a_faire').toLowerCase();
-    if (courant !== ancien) throw erreur('L\'état de la tâche « ' + nom + ' » a changé sur GitHub : il est maintenant « ' + courant + ' ».', 'change');
-    // On ne remplace que la cellule de l'état, en gardant le reste de la ligne tel quel.
-    var morceaux = lignes[i].split('|');
+    if (trouvees.length > 1) throw erreur('Plusieurs tâches s\'appellent « ' + nom + ' » : ' + quoi + ' directement dans le fichier.', 'ambigu');
+    return { fin: finDeLigne(String(md || '')), lignes: lignes, i: trouvees[0], rangs: rangs, col: col };
+  }
+
+  // Remplace une cellule d'une ligne du tableau, en gardant le reste de la ligne tel quel.
+  function remplacerCellule(ligne, colonne, valeur, nom) {
+    var morceaux = ligne.split('|');
     var debut = /^\s*$/.test(morceaux[0]) ? 1 : 0;
-    if (morceaux.length <= debut + colEtat) throw erreur('La ligne de la tâche « ' + nom + ' » n\'a pas de cellule d\'état.', 'introuvable');
-    morceaux[debut + colEtat] = ' ' + nouveau + ' ';
-    lignes[i] = morceaux.join('|');
-    return lignes.join(fin);
+    if (morceaux.length <= debut + colonne) throw erreur('La ligne de la tâche « ' + nom + ' » n\'a pas toutes ses cellules.', 'introuvable');
+    morceaux[debut + colonne] = valeur ? ' ' + valeur + ' ' : ' ';
+    return morceaux.join('|');
+  }
+
+  // Change l'état d'une tâche dans le tableau de pilotage/taches.md.
+  // « ancien » est l'état que Lucas voyait : s'il a changé entre-temps, rien n'est écrit.
+  function changerEtatTache(md, nom, ancien, nouveau) {
+    var t = trouverTache(md, nom, 'change l\'état');
+    var cellules = cellulesBrutes(t.lignes[t.i]);
+    var courant = (texteSimple(cellules[t.col.etat]) || 'a_faire').toLowerCase();
+    if (courant !== ancien) throw erreur('L\'état de la tâche « ' + nom + ' » a changé sur GitHub : il est maintenant « ' + courant + ' ».', 'change');
+    t.lignes[t.i] = remplacerCellule(t.lignes[t.i], t.col.etat, nouveau, nom);
+    return t.lignes.join(t.fin);
+  }
+
+  // Les cellules « Tâche » et « Produit » d'une tâche, telles qu'écrites (avec leurs `…`), pour les modifier.
+  function lireLigneTache(md, nom) {
+    var t = trouverTache(md, nom, 'modifie-la');
+    var c = cellulesBrutes(t.lignes[t.i]);
+    return { tache: (c[t.col.tache] || '').trim(), produit: t.col.produit >= 0 ? (c[t.col.produit] || '').trim() : '' };
+  }
+
+  // Change le nom et le « Produit » d'une tâche dans pilotage/taches.md.
+  // « attendu » : les deux cellules que Lucas avait sous les yeux. Si l'une a changé entre-temps, rien n'est écrit.
+  function modifierLigneTache(md, nom, attendu, nouveau) {
+    var t = trouverTache(md, nom, 'modifie-la');
+    var c = cellulesBrutes(t.lignes[t.i]);
+    var tache = String(nouveau.tache || '').trim(), produit = String(nouveau.produit || '').trim();
+    if (!texteSimple(tache)) throw erreur('Le nom de la tâche ne peut pas être vide.', 'vide');
+    [tache, produit].forEach(function (v) {
+      if (/[|\r\n]/.test(v)) throw erreur('Le nom et le produit ne peuvent contenir ni « | » ni retour à la ligne : ils casseraient le tableau.', 'invalide');
+    });
+    if ((c[t.col.tache] || '').trim() !== attendu.tache || (t.col.produit >= 0 ? (c[t.col.produit] || '').trim() : '') !== attendu.produit) {
+      throw erreur('La ligne de la tâche « ' + nom + ' » a changé sur GitHub.', 'change');
+    }
+    if (texteSimple(tache) !== nom && t.rangs.some(function (i) { return i !== t.i && texteSimple(cellulesBrutes(t.lignes[i])[t.col.tache]) === texteSimple(tache); })) {
+      throw erreur('Une autre tâche s\'appelle déjà « ' + texteSimple(tache) + ' ».', 'doublon');
+    }
+    if (t.col.produit < 0 && produit) throw erreur('Le tableau des tâches n\'a pas de colonne « Produit ».', 'introuvable');
+    t.lignes[t.i] = remplacerCellule(t.lignes[t.i], t.col.tache, tache, nom);
+    if (t.col.produit >= 0) t.lignes[t.i] = remplacerCellule(t.lignes[t.i], t.col.produit, produit, nom);
+    return t.lignes.join(t.fin);
+  }
+
+  // ---------- Fiches de tâche (pilotage/fiches/) ----------
+
+  // Une fiche par tâche : pilotage/fiches/<nom>.md, et ses pièces jointes dans le dossier pilotage/fiches/<nom>/.
+  // Le lien entre la fiche et la tâche est la ligne « - Tâche : <nom exact> » de la fiche, pas le nom du fichier :
+  // une tâche renommée garde son fichier, et deux tâches aux noms proches ne se mélangent pas.
+  var LONGUEUR_NOM = 60;
+  // Des noms que Windows refuse pour un fichier, quelle que soit l'extension.
+  var RESERVES_WINDOWS = /^(con|prn|aux|nul|com[0-9]|lpt[0-9])$/;
+
+  // Un texte en nom de fichier : minuscules, sans accent ni espace, un tiret entre les mots, 60 caractères au plus.
+  function nomDeFichier(texte) {
+    var s = String(texte || '').toLowerCase().replace(/œ/g, 'oe').replace(/æ/g, 'ae').replace(/ß/g, 'ss')
+      .normalize('NFD').replace(/[̀-ͯ]/g, '')
+      .replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '');
+    if (s.length > LONGUEUR_NOM) {
+      s = s.slice(0, LONGUEUR_NOM);
+      var coupe = s.lastIndexOf('-');
+      if (coupe > LONGUEUR_NOM / 2) s = s.slice(0, coupe);
+      s = s.replace(/-+$/, '');
+    }
+    return s;
+  }
+
+  // Le premier nom libre : « base », sinon « base-2 », « base-3 »…
+  function nomLibre(base, pris, extension) {
+    var ext = extension || '', nom = base + ext, n = 2;
+    while ((pris || []).indexOf(nom) >= 0) nom = base + '-' + (n++) + ext;
+    return nom;
+  }
+
+  // Le nom (sans « .md ») d'une nouvelle fiche. « pris » : les noms des fiches et des dossiers déjà là.
+  function nomFiche(tache, pris) {
+    var base = nomDeFichier(texteSimple(tache)) || 'tache';
+    if (RESERVES_WINDOWS.test(base)) base += '-tache';
+    return nomLibre(base, pris);
+  }
+
+  // Le nom d'une pièce jointe dans le dossier de sa fiche, avec son extension en minuscules.
+  function nomPiece(original, pris) {
+    var m = /^(.*?)(?:\.([A-Za-z0-9]{1,8}))?$/.exec(String(original || '').trim());
+    var base = nomDeFichier(m[1]) || 'piece';
+    if (RESERVES_WINDOWS.test(base)) base += '-piece';
+    return nomLibre(base, pris, m[2] ? '.' + m[2].toLowerCase() : '');
+  }
+
+  // Lit une fiche : le nom de sa tâche et le texte de Lucas.
+  function lireFiche(md) {
+    var s = sections(md);
+    var f = { tache: '', texte: '' };
+    puces(s.entete).forEach(function (p) {
+      var m = /^([^:]+):\s*(.*)$/.exec(p);
+      if (m && sansAccent(m[1]).trim() === 'tache' && !f.tache) f.tache = texteSimple(m[2]);
+    });
+    s.parties.forEach(function (p) { if (sansAccent(p.titre).indexOf('precisions') === 0) f.texte = texteLibre(p.lignes); });
+    if (estVide(f.texte)) f.texte = '';
+    return f;
+  }
+
+  // Écrit une fiche. md : la fiche actuelle, ou null pour la créer.
+  // f.tache : le nom de la tâche (écrit dans le titre et la ligne « Tâche »).
+  // f.texte : le texte de Lucas, ou null pour ne pas y toucher. f.dossier : le dossier des pièces jointes.
+  function ecrireFiche(md, f) {
+    var nouvelle = md === null || md === undefined || !String(md).trim();
+    if (nouvelle) {
+      md = ['# Fiche : ' + f.tache, '', '- Tâche : ' + f.tache, '',
+        'Écrite par Lucas depuis l\'application de pilotage. Ses pièces jointes sont dans le dossier `' + f.dossier + '/`.', '',
+        '## Précisions de Lucas', '', '(vide)', ''].join('\n');
+    }
+    var fin = finDeLigne(String(md));
+    var lignes = String(md).split(/\r?\n/);
+    var premier = lignes.length, i, trouve = false;
+    for (i = 0; i < lignes.length; i++) if (/^##\s/.test(lignes[i])) { premier = i; break; }
+    for (i = 0; i < premier; i++) {
+      if (/^#\s/.test(lignes[i])) { lignes[i] = '# Fiche : ' + f.tache; continue; }
+      var m = /^(\s*-\s+)([^:]+)(:\s*)(.*)$/.exec(lignes[i]);
+      if (m && !trouve && sansAccent(m[2]).trim() === 'tache') { lignes[i] = m[1] + m[2] + m[3] + f.tache; trouve = true; }
+    }
+    if (!trouve) throw erreur('La fiche n\'a pas de ligne « Tâche ».', 'introuvable');
+    if (f.texte !== null && f.texte !== undefined) remplacerSection(lignes, 'precisions', 'Précisions de Lucas', corpsLibre(f.texte, '(vide)'));
+    while (lignes.length && !lignes[lignes.length - 1].trim()) lignes.pop();
+    return lignes.join(fin) + fin;
+  }
+
+  // Une taille en octets, lisible en français.
+  function tailleLisible(octets) {
+    if (octets < 1024) return octets + ' o';
+    if (octets < 1024 * 1024) return Math.max(1, Math.round(octets / 1024)) + ' ko';
+    return (octets / 1024 / 1024).toFixed(1).replace('.', ',') + ' Mo';
   }
 
   // Lit pilotage/idees.md : une puce par idée, « - AAAA-MM-JJ : texte », suite éventuelle sur des lignes en retrait.
@@ -317,7 +446,12 @@
   // GitHub transporte le contenu des fichiers en base 64 (du texte codé en lettres et chiffres).
   // Ces deux fonctions passent d'un texte accentué à ce codage, et inversement.
   function versBase64(texte) {
-    var octets = new TextEncoder().encode(String(texte)), s = '';
+    return octetsVersBase64(new TextEncoder().encode(String(texte)));
+  }
+
+  // Le même codage pour un fichier binaire (une image, un PDF), lu en octets.
+  function octetsVersBase64(octets) {
+    var s = '';
     for (var i = 0; i < octets.length; i += 8192) s += String.fromCharCode.apply(null, octets.subarray(i, i + 8192));
     return btoa(s);
   }
@@ -346,7 +480,9 @@
     nomEtat: nomEtat, texteSimple: texteSimple, lireTableau: lireTableau, lireTaches: lireTaches, lireProfils: lireProfils,
     lireLancements: lireLancements, dernierLancement: dernierLancement, sections: sections, lireDecision: lireDecision, ilYA: ilYA,
     ecrireReponse: ecrireReponse, changerEtatTache: changerEtatTache, lireIdees: lireIdees, ajouterIdee: ajouterIdee,
-    dateDuJour: dateDuJour, versBase64: versBase64, depuisBase64: depuisBase64
+    dateDuJour: dateDuJour, versBase64: versBase64, depuisBase64: depuisBase64, octetsVersBase64: octetsVersBase64,
+    lireLigneTache: lireLigneTache, modifierLigneTache: modifierLigneTache,
+    nomDeFichier: nomDeFichier, nomFiche: nomFiche, nomPiece: nomPiece, lireFiche: lireFiche, ecrireFiche: ecrireFiche, tailleLisible: tailleLisible
   };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else racine.Pilotage = api;

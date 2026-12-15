@@ -22,6 +22,7 @@ Ce qui restera hors de l'application :
 - La lecture du dépôt de pilotage : tâches, questions, sessions, fusions, passations, leçons.
 - Un thème clair et un thème sombre, avec une luminosité réglable pour chacun.
 - La mise à jour automatique : une vérification légère toutes les vingt secondes, une relecture seulement si quelque chose a bougé, et les éléments qui glissent vers leur place.
+- La fiche d'une tâche, construite le 15 décembre 2026 : voir la partie 4. Pas encore essayée sur le vrai dépôt.
 
 Vérifié par Lucas dans son navigateur, sur le vrai dépôt.
 
@@ -209,26 +210,79 @@ Pas vérifié :
 
 ### 4. Préciser une tâche avant de la lancer
 
+Construit le 15 décembre 2026. Pas encore essayé sur le vrai dépôt.
+
 Demandé par Lucas le 15 décembre 2026. Une tâche au nom trop vague, lancée telle quelle, ne transmet que ce nom à la session. Lucas veut l'aiguiller avant le lancement, avec du texte, des images et des fichiers.
 
-Ce qui est sûr, d'après la documentation de la partie 2 : l'appel qui crée la session n'accepte que du texte (le champ `text`, 65 536 caractères au plus). Une image ou un fichier ne peut pas partir avec le lancement. Il doit être dans le dépôt de pilotage, que la session clone et lit. Claude sait lire une image du dépôt.
+L'appel qui crée la session n'accepte que du texte (le champ `text`, 65 536 caractères au plus) : une image ou un fichier doit être dans le dépôt de pilotage, que la session clone et lit.
 
-Décision de Lucas du 15 décembre 2026 : **une fiche par tâche dans le dépôt de pilotage**.
+Décision de Lucas du 15 décembre 2026 : **une fiche par tâche dans le dépôt de pilotage**. Écartés : un texte tapé au moment du lancement (sans image ni fichier, gardé nulle part), et les deux à la fois.
 
-- Dans l'application, « Préciser… » sur une tâche ouvre sa fiche : du texte, et des pièces jointes (fichiers depuis l'ordinateur, photo depuis le téléphone). Lucas peut la compléter quand il veut.
-- Le texte va dans un fichier de `pilotage/fiches/`, et les pièces jointes dans un dossier à côté.
-- Le `CLAUDE.md` du dépôt de pilotage, dans « Avant de travailler », dit de lire la fiche de la tâche et toutes ses pièces jointes. La consigne des tâches planifiées ne change pas : elle fait déjà lire `CLAUDE.md`. Rien à recoller.
-- La fiche sert au lancement à la main, à la reprise après une fusion et aux sessions ouvertes sur le PC. Elle reste pour les sessions suivantes de la même tâche.
-- Une session lit la fiche quand elle démarre. Si la fiche change pendant qu'elle tourne, il faut le lui dire dans la conversation.
+Décisions de Lucas du 15 décembre 2026, au début de la construction :
 
-Écartés : un texte tapé au moment du lancement (sans image ni fichier, gardé nulle part), et les deux à la fois.
+- 1A. La fiche s'écrit directement sur `main`, comme l'état d'une tâche. C'est une exception réservée à Lucas, écrite dans les règles du dépôt de pilotage. Écarté : une demande de fusion par fiche, que Lucas aurait dû accepter lui-même, et qu'une tâche lancée avant la fusion n'aurait pas vue.
+- 2C. Le « Produit » d'une tâche se change toujours. Son nom ne change que si elle n'a jamais été lancée, pour garder le lien avec `pilotage/lancements.md`. La ligne « Tâche » de sa fiche suit, dans le même enregistrement. Écartés : rien changer (A), le produit seulement (B).
+- 3A. 5 Mo au plus par pièce jointe. Les photos sont réduites à 2 576 px et converties en JPEG. Écartés : 25 Mo (B), 10 Mo sans réduction (C). Un fichier plus lourd reste sur l'ordinateur de Lucas : il écrit dans la fiche où il se trouve, et une session ouverte sur le PC le lit. C'est rare, d'après Lucas.
+- 4A. Une pastille « Fiche · n pièces » sur la tâche. « Retirer » supprime le fichier sur `main`, après une confirmation. Git garde l'ancienne version dans l'historique. Écarté : retirer la seule mention, car la session lit tout le dossier.
 
-Encore à décider avec Lucas, au début de la session de construction :
+Comment ça marche :
 
-- Sur quelle branche s'écrit la fiche : directement sur `main`, comme l'état d'une tâche *(recommandé, c'est une exception réservée à Lucas à ajouter aux règles)*, ou par une demande de fusion.
-- Modifier aussi la ligne de la tâche : son nom et son « Produit ». Renommer une tâche coupe son lien avec ses lancements passés, et la fiche doit suivre.
-- La taille maximale d'une pièce jointe. Git garde toutes les versions d'un fichier pour toujours : de grosses images alourdissent le dépôt. La limite d'envoi de GitHub est à vérifier.
-- Les formats lus par la session : le texte, les images et les PDF sont lus par Claude. Word, Excel et les autres formats sont à vérifier.
+1. « Préciser… » sous une tâche ouvre sa fiche, avec trois parties : le texte pour la session, les pièces jointes et la ligne de la tâche. Sans jeton d'écriture, « Voir la fiche » la montre sans rien proposer d'écrire.
+2. Le texte s'écrit dans `pilotage/fiches/<nom>.md`. Le nom vient de celui de la tâche : minuscules, sans accent, un tiret entre les mots, 60 caractères au plus. Si ce nom est déjà pris par une autre fiche, l'application prend `<nom>-2`.
+3. La ligne `- Tâche : <nom de la tâche>` de la fiche fait le lien avec la tâche, et non le nom du fichier. Une tâche renommée garde donc son fichier.
+4. Les pièces jointes vont dans `pilotage/fiches/<nom>/`, une par enregistrement. Leurs noms s'écrivent sans accent ni espace, et un nom déjà pris reçoit `-2`.
+   - Sur ordinateur : « Ajouter des fichiers », plusieurs à la fois.
+   - Sur téléphone, en plus : « Prendre une photo ».
+   - Une image trop grande, ou dans un format que Claude ne lit pas (le HEIC d'un iPhone), est réduite à 2 576 px et convertie en JPEG. La conversion retire aussi la position GPS de la photo.
+   - Une capture d'écran en PNG reste en PNG.
+   - Un fichier que le navigateur ne sait pas ouvrir part tel quel.
+   - Un fichier de plus de 5 Mo est refusé, avec l'explication.
+5. Les images se montrent en aperçu, les autres fichiers ont un lien vers GitHub. « Retirer… » demande une confirmation.
+6. Renommer une tâche qui a une fiche écrit les deux fichiers en un seul enregistrement, par les appels « Git » de GitHub (`git/trees`, `git/commits`, puis `git/refs` sans forcer). Si `main` a bougé entre-temps, GitHub refuse : l'application relit tout et recommence une fois.
+7. Rien n'est écrasé sans le savoir, comme pour le reste de l'application : empreinte de la version lue pour la fiche et pour une pièce à retirer, et contrôle des cellules lues pour la ligne de la tâche.
+8. Le `CLAUDE.md` du dépôt de pilotage dit, dans « Avant de travailler », de lire la fiche et toutes ses pièces jointes. Il dit aussi comment la trouver (`grep -lxF -- "- Tâche : <nom>" pilotage/fiches/*.md`) et comment lire chaque format. La consigne des tâches planifiées n'a pas changé : rien à recoller.
+9. Une session lit la fiche quand elle démarre. Après un changement, l'application rappelle de prévenir une session déjà lancée dans sa conversation.
+
+Pour la lecture, l'application fait un appel de plus à chaque relecture : la liste du dossier `pilotage`. Le contenu du dossier des fiches (`git/trees` avec `recursive=1`) et le texte de chaque fiche ne sont relus que s'ils ont changé.
+
+Vérifié le 15 décembre 2026 dans la documentation de GitHub, lue dans sa source (dépôts `github/docs` et `github/rest-api-description`) :
+
+- La taille d'un fichier : Git prévient au-delà de 50 Mio, et GitHub refuse un fichier de plus de 100 Mio. Par l'interface web, 25 Mio au plus. Un dépôt devrait rester sous 1 Go.
+- L'appel qui écrit un fichier (`PUT /contents/…`) n'a aucune limite de taille écrite. Le contenu part en base 64, qui le grossit d'un tiers. Sa lecture marche jusqu'à 100 Mo, en mode « raw » au-delà de 1 Mo.
+- Un appel qui dure plus de 10 secondes chez GitHub est coupé.
+- On ne peut pas créer plus de 80 contenus par minute ni 500 par heure. GitHub conseille d'écrire les fichiers l'un après l'autre, d'où un envoi après l'autre.
+- Le droit « Contents » du jeton d'écriture couvre tout ce que fait la fiche : écrire et supprimer un fichier, lire un arbre, créer un arbre et un enregistrement, avancer une branche. Rien à changer au jeton.
+- L'API accepte les appels venus d'une page web de n'importe quelle adresse (CORS). Depuis la session, le relais réseau répond lui-même aux demandes préalables : ce point n'a pas pu être essayé ici.
+
+Vérifié le 15 décembre 2026 dans la documentation de Claude (`code.claude.com/docs/en/tools-reference` et `platform.claude.com/docs/en/build-with-claude/vision`) :
+
+- L'outil de lecture d'une session lit le texte, les images PNG, JPEG, GIF et WebP, et les PDF. Un PDF de plus de 10 pages se lit par tranches de 20 pages, avec le programme `pdftoppm`.
+- Il refuse `.xlsx`, `.heic`, `.zip` et les autres fichiers binaires. La session passe alors par une commande.
+- Une image plus grande que 2 576 px de côté est réduite par Claude (modèles 4.7 et suivants ; 1 568 px pour les autres). Il est inutile d'envoyer plus grand.
+- Essai dans une session du nuage, avec des fichiers inventés : `pandoc`, `python-docx`, `openpyxl`, `python-pptx`, LibreOffice, `pdftoppm` et ImageMagick, qui sait lire le HEIC, sont installés. Un Word, un Excel et un PowerPoint ont été relus sans peine.
+
+Vérifié face à des faux : 28 essais de `lib.js` et 28 essais de la page dans Chromium face à un faux GitHub. Les essais de la fiche couvrent :
+
+- la pastille, et l'aperçu d'une image du dépôt privé ;
+- une fiche créée sans prendre le nom d'une autre ;
+- des fichiers envoyés octet pour octet, et un fichier trop lourd refusé ;
+- une grande photo réduite à 2 576 px, et un HEIC envoyé tel quel ;
+- un retrait confirmé ;
+- un renommage en un seul enregistrement, avec la branche principale qui bouge pendant l'envoi ;
+- un nom déjà pris, refusé ;
+- une fiche changée entre-temps, pas écrasée ;
+- la lecture seule ;
+- le téléphone simulé (photo, fiche, retrait), et le thème sombre.
+
+Deux contrôles cassés exprès ont bien été attrapés.
+
+Pas vérifié :
+
+- Sur le vrai dépôt : écrire une fiche, envoyer une photo depuis le téléphone, retirer une pièce, renommer une tâche, et une session qui lit la fiche.
+- La taille réelle que GitHub accepte en un envoi depuis le navigateur, et sa durée sur le réseau du téléphone. Avec 5 Mo, l'envoi pèse moins de 7 Mo.
+- Les appels « Git » (`git/trees`, `git/commits`, `git/refs`) depuis le navigateur. Ils sont dans la documentation, mais pas encore essayés sur le vrai dépôt : seule la suppression d'une branche l'a été.
+- La conversion HEIC sur un vrai iPhone : Safari sait ouvrir ce format et devrait le convertir, Chromium ne le sait pas.
+- La liste des outils installés dans les sessions lancées par les tâches planifiées, et sur le PC. La documentation ne la garantit pas.
 
 ### 5. Les modules et les dispositions
 
