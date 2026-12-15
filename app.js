@@ -38,6 +38,9 @@
   var lancementsDemandes = {};     // nom de tâche -> { demande, a }
   var ATTENTE_LANCEMENT = 5 * 60 * 1000;
   var PROGRAMME = 'lancer-session.yml';
+  // Lancer sur le PC (décision 2A du 15 décembre 2026) : la tâche dont la demande à copier est ouverte.
+  // Rien ne s'écrit sur GitHub : Lucas colle la demande dans une session de l'application de bureau.
+  var pcOuvert = null;
 
   // Fiches de tâche : pilotage/fiches/<nom>.md, et ses pièces jointes dans pilotage/fiches/<nom>/.
   // Décisions de Lucas du 15 décembre 2026 : écrites sur la branche principale, 5 Mo au plus par pièce jointe,
@@ -883,10 +886,8 @@
           if (principale || !passations[f.path]) passations[f.path] = { nom: f.name, chemin: f.path, branche: b, url: f.html_url };
         });
         if (r[2]) {
-          try {
-            var e = JSON.parse(r[2]);
-            d.sessions.push({ branche: b, evenement: e.evenement || '', lieu: e.lieu || '', date: e.date || '', session: e.session || '' });
-          } catch (x) { /* fichier d'état illisible : ignoré */ }
+          var etat = P.lireEtat(r[2], b);
+          if (etat) d.sessions.push(etat); // un fichier d'état illisible est ignoré
         }
         return Promise.all(notes(r[0]).map(function (f) {
           if (!contenus[f.sha]) contenus[f.sha] = fichier(f.path, b);
@@ -1017,6 +1018,10 @@
       h('div', { classe: 'corps' },
         h('div', { classe: 'nom' }, s.branche),
         h('div', { classe: 'detail' }, (s.lieu === 'nuage' ? 'Dans le nuage' : 'Sur le PC') + ' · dernier tour ' + (P.ilYA(s.date) || 'à une date inconnue'))),
+      // L'adresse vient du fichier d'état. Sur le PC, elle n'existe que si la session est reliée par Remote Control.
+      s.adresse ? h('a', { classe: 'lien-bouton', href: s.adresse, target: '_blank', rel: 'noopener',
+        title: s.lieu === 'pc' ? 'La session du PC, reliée par Remote Control' : 'La session dans le nuage',
+        clic: function (ev) { ev.preventDefault(); ouvrirDansClaude(s.adresse); } }, 'Ouvrir dans Claude') : null,
       f ? lienExterne(f.url, 'Fusion n° ' + f.numero) : null,
       lienExterne('https://github.com/' + reglages.proprietaire + '/' + reglages.depot + '/tree/' + encodeURIComponent(s.branche).replace(/%2F/g, '/'), 'Voir la branche'));
   }
@@ -1122,7 +1127,49 @@
             h('button', { classe: 'bouton petit', type: 'button', disabled: envoi, clic: function () { lancementOuvert = null; afficher(); } }, 'Annuler'))));
       }
     }
+    if (t.etat !== 'fait') parties.push(blocPC(t));
     return parties.length ? h('div', { classe: 'bloc-lancement' }, parties) : null;
+  }
+
+  // « Lancer sur le PC… » : montre la demande à coller dans l'application de bureau, et la copie.
+  // Aucune page ne peut démarrer une session sur le PC : ni l'application de bureau ni Remote Control n'offrent d'adresse pour cela.
+  // Rien n'est écrit, donc le bouton est là aussi sans jeton d'écriture.
+  function blocPC(t) {
+    if (pcOuvert !== t.tache) {
+      return h('button', { classe: 'bouton petit', type: 'button', clic: function () { pcOuvert = t.tache; delete retours.pc; afficher(); } }, 'Lancer sur le PC…');
+    }
+    var texte = P.demandePC(t.tache);
+    var zone = h('textarea', { id: 'demande-pc', classe: 'demande-pc', readonly: true, rows: 9, 'aria-label': 'Demande à coller dans la session du PC' });
+    zone.value = texte;
+    return h('div', { classe: 'confirmation lancement pc' },
+      h('label', { for: 'demande-pc' }, 'La demande pour une session sur le PC'),
+      h('ol', { classe: 'etapes' },
+        h('li', {}, 'Sur le PC : application de bureau, onglet Code, dossier du dépôt, case « Worktree » cochée.'),
+        h('li', {}, 'Depuis le téléphone : claude.ai/code, si le PC est allumé et l\'accepte (Remote Control).')),
+      zone,
+      h('p', { classe: 'discret' }, 'Rien n\'est écrit sur GitHub. La session apparaîtra dans « Sessions » après son premier tour.'),
+      blocRetour('pc'),
+      h('div', { classe: 'rangee' },
+        h('button', { classe: 'bouton plein petit', type: 'button', clic: function () { copierDemande(zone); } }, 'Copier la demande'),
+        lienExterne('https://claude.ai/code', 'claude.ai/code', 'bouton petit'),
+        h('button', { classe: 'bouton petit', type: 'button', clic: function () { pcOuvert = null; delete retours.pc; afficher(); } }, 'Fermer')));
+  }
+
+  // Copie la demande. Si le navigateur refuse, le texte reste sélectionné pour une copie à la main.
+  function copierDemande(zone) {
+    var texte = zone.value;
+    // L'affichage redessine la page : on sélectionne le nouveau champ, pas l'ancien.
+    var refus = function () {
+      retour('pc', 'Le navigateur a refusé la copie. Le texte est sélectionné : copie-le à la main.', 'erreur');
+      afficher();
+      var z = document.getElementById('demande-pc');
+      if (z) { z.focus(); z.select(); }
+    };
+    if (!navigator.clipboard || !navigator.clipboard.writeText) { refus(); return; }
+    navigator.clipboard.writeText(texte).then(function () {
+      retour('pc', 'Demande copiée. Colle-la dans une nouvelle session de l\'application de bureau.', 'ok');
+      afficher();
+    }, refus);
   }
 
   // Sous chaque tâche : la pastille de sa fiche, et « Préciser… » qui l'ouvre.
@@ -1728,7 +1775,7 @@
     menuOuvert = false;
     if (v !== 'decider') decisionOuverte = null;
     if (v !== 'taches') { ficheOuverte = null; retraitOuvert = null; }
-    retours = {}; fusionOuverte = null; lancementOuvert = null;
+    retours = {}; fusionOuverte = null; lancementOuvert = null; pcOuvert = null;
     vue = v; afficher();
     var c = document.getElementById('contenu');
     c.focus(); window.scrollTo(0, 0);

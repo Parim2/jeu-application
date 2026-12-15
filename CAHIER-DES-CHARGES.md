@@ -24,6 +24,7 @@ Ce qui restera hors de l'application :
 - La mise à jour automatique : une vérification légère toutes les vingt secondes, une relecture seulement si quelque chose a bougé, et les éléments qui glissent vers leur place.
 - La fiche d'une tâche, construite le 15 décembre 2026 : voir la partie 4. Pas encore essayée sur le vrai dépôt.
 - Les modules et les dispositions, construits le 15 décembre 2026 : voir la partie 5. Pas encore essayés par Lucas.
+- Les sessions du PC, vues dans « Sessions » et préparées par « Lancer sur le PC… », construites le 15 décembre 2026 : voir la partie 6. Pas encore essayées sur le PC.
 
 Vérifié par Lucas dans son navigateur, sur le vrai dépôt.
 
@@ -367,12 +368,71 @@ Pas vérifié :
 
 ### 6. Piloter les sessions du PC
 
-Le plus lointain. Les sessions du PC n'écrivent pas de fichier d'état. Il faudra décider comment l'application les voit et les lance. La commande `claude` n'est pas installée dans le terminal du PC.
+Construit le 15 décembre 2026. Pas encore essayé sur le PC.
+
+Le point de départ : les sessions du PC n'écrivaient pas de fichier d'état, et la commande `claude` n'est pas installée dans le terminal du PC. Lucas y travaille avec l'application de bureau Claude, onglet Code, dans un clone du dépôt de pilotage.
+
+Vérifié le 15 décembre 2026 dans la documentation de Claude Code (`code.claude.com/docs/en/remote-control`, `desktop`, `desktop-scheduled-tasks`, `deep-links`, `hooks`, `env-vars`, `setup`, `routines`) :
+
+- Rien ne permet à une page, ni à un programme, de démarrer une session sur le PC :
+  - l'application de bureau n'a ni adresse ni lien pour cela (`claude-cli://` ouvre un terminal et demande la commande `claude`) ;
+  - Remote Control n'a pas d'interface de programmation publique ;
+  - une tâche planifiée du nuage tourne chez Anthropic, jamais sur le PC.
+- Les tâches planifiées locales de l'application de bureau ne partent que selon un horaire ou par « Run now », dans l'application, et seulement si le PC est éveillé.
+- Remote Control relie une session du PC à claude.ai et au téléphone. Il s'active dans l'application de bureau (Settings > Code, « Connect new sessions to Remote Control », ou `/remote-control` dans une session), sans la commande `claude`. Il faut un abonnement Claude, pas de clé d'API. Le PC doit rester allumé et la session ouverte. Les demandes de permission arrivent sur les appareils reliés.
+- « Let your phone and claude.ai start sessions here » (Settings > Code, version 2.1.302 au moins) permet de démarrer une session sur le PC depuis le téléphone. La documentation ne le décrit que pour les Projets, en bêta publique.
+- Les scripts automatiques du projet (« hooks ») tournent dans l'application de bureau. Sous Windows, ils passent par Git Bash s'il est installé, sinon par PowerShell. Le script d'état a déjà tourné sur le PC le 6 décembre 2026 : il y laissait un fichier, d'où sa coupure ce jour-là.
+- `CLAUDE_CODE_REMOTE_SESSION_ID` donne l'identifiant d'une session du nuage. `CLAUDE_CODE_BRIDGE_SESSION_ID` donne celui de Remote Control, tant que la session y est reliée. La documentation dit que l'adresse d'une session reliée est `https://claude.ai/code/<identifiant>`, sans dire que c'est cet identifiant-là.
+
+Décisions de Lucas du 15 décembre 2026 :
+
+- 1C. Le script d'état écrit aussi sur le PC, avec le lieu `pc`, sur la branche de la session, jamais sur `main`. Il ajoute l'adresse de la session : dans le nuage, `https://claude.ai/code/<CLAUDE_CODE_REMOTE_SESSION_ID>` ; sur le PC, `https://claude.ai/code/<CLAUDE_CODE_BRIDGE_SESSION_ID>` si la session est reliée par Remote Control. L'application en fait « Ouvrir dans Claude » sur la session. Écartés : le script seul, sans adresse (A), et rien dans le dépôt, tout par la liste de claude.ai (B).
+- 2A. « Lancer sur le PC… » prépare la demande et la copie dans le presse-papiers. Lucas la colle dans une nouvelle session de l'application de bureau, ou sur claude.ai/code depuis le téléphone. Rien ne s'écrit sur GitHub. Écartés :
+  - une tâche planifiée locale qui passe toutes les heures (B) : chaque passage consomme l'abonnement, même quand rien n'attend ;
+  - la commande `claude` en mode serveur (C) : une installation, un terminal à garder ouvert, et toujours pas de départ depuis l'application ;
+  - un programme du PC qui surveille GitHub (D) : le plus lourd, avec un jeton à ranger sur le PC.
+- 3A. Une session du PC travaille dans une copie de travail séparée (case « Worktree » de l'application de bureau), sur sa propre branche. Écarté : le clone lui-même (B), une seule session à la fois, et invisible si elle oublie sa branche.
+
+Comment ça marche :
+
+1. Sous chaque tâche qui n'est pas faite, « Lancer sur le PC… » montre la demande, en lecture seule, avec « Copier la demande », un lien vers claude.ai/code et « Fermer ». Le bouton est là aussi sans jeton d'écriture, puisque rien ne s'écrit.
+2. La demande commence par `Tâche : <nom exact>`. Elle dit de récupérer `main` (`git pull --ff-only origin main`), de lire `CLAUDE.md`, de vérifier la ligne de la tâche, de travailler sur sa branche, et de finir par une demande de fusion. Elle est écrite par `P.demandePC` dans `lib.js`.
+3. Si le navigateur refuse la copie, le texte est sélectionné, pour une copie à la main.
+4. Le `CLAUDE.md` du dépôt de pilotage a une section « Une session sur le PC » : la copie de travail, `main` à récupérer, que faire si la case « Worktree » a été oubliée, et le lien à donner à Lucas pour la demande de fusion si `gh` manque sur le PC. `.claude/worktrees/` est ignoré par Git.
+5. À chaque fin de tour, le script d'état pousse le fichier de la session sur sa branche. Il n'attend jamais de réponse au clavier : sans réseau, il enregistre sur place et pousse au tour suivant.
+6. « Sessions » montre « Sur le PC » ou « Dans le nuage », et « Ouvrir dans Claude » quand le fichier porte une adresse de la forme `https://claude.ai/code/<identifiant>`. Une autre adresse est ignorée.
+
+Vérifié face à des faux, le 15 décembre 2026 :
+
+- 36 essais de `lib.js` (2 nouveaux) : la lecture d'un fichier d'état, dont les adresses douteuses, et la demande pour le PC.
+- 41 essais de la page dans Chromium face à un faux GitHub (4 nouveaux) :
+  - une session du PC qui attend, une du nuage, un ancien fichier `local` avec une adresse piégée ;
+  - « Ouvrir dans Claude » sur une session ;
+  - « Lancer sur le PC… » : le texte, la copie, un refus de copie, rien d'écrit sur GitHub, et la lecture seule ;
+  - le téléphone simulé en clair et en sombre, l'ordinateur en sombre.
+- 9 essais du script d'état face à un faux dépôt Git (`python3 .github/scripts/test_etat.py` dans le dépôt de pilotage) : nuage, PC relié ou non, `main`, identifiant piégé, copie de travail séparée, travail en cours laissé de côté, réponse de l'application gardée, réseau coupé.
+- Contrôles cassés exprès, tous attrapés : une adresse douteuse acceptée, « Lancer sur le PC… » sur une tâche faite, l'ancien script muet sur le PC, et le filtre des identifiants retiré.
+- Les captures d'écran ont été relues : ordinateur, téléphone en clair et en sombre, ordinateur en sombre.
+
+À faire par Lucas, dans l'ordre :
+
+1. Accepter les deux fusions, puis faire `git pull` dans le clone du PC, sur `main`.
+2. Dans l'application de bureau : Settings > Code, activer « Connect new sessions to Remote Control ». Pour démarrer depuis le téléphone, activer aussi « Let your phone and claude.ai start sessions here » s'il est proposé, avec le dossier du dépôt.
+3. Sur une tâche simple : « Lancer sur le PC… », « Copier la demande », nouvelle session dans l'application de bureau, case « Worktree » cochée, coller, envoyer.
+4. Après le premier tour, regarder « Sessions » dans l'application : la ligne « Sur le PC », puis « Ouvrir dans Claude ».
+
+Pas vérifié :
+
+- Une vraie session du PC : le script d'état sous Windows dans une copie de travail séparée, l'envoi par Git depuis le script, et le temps qu'il ajoute à chaque tour.
+- Que `CLAUDE_CODE_BRIDGE_SESSION_ID` arrive au script d'état, et que `https://claude.ai/code/<cet identifiant>` ouvre bien la session. C'est le premier point à regarder lors de l'essai.
+- Que `CLAUDE_CODE_REMOTE_SESSION_ID` arrive au script d'état d'une session du nuage. La forme de l'adresse, elle, est celle du premier lancement réel du 15 décembre (`https://claude.ai/code/cse_…`), qui s'est ouvert.
+- Le départ d'une session du PC depuis le téléphone : le réglage n'est documenté que pour les Projets.
+- La copie dans le presse-papiers sur un vrai téléphone et dans Opera GX. Chromium l'accepte.
 
 ## Défauts connus
 
 - Le script d'état crée un enregistrement par tour sur la branche de la session.
-- L'identifiant de session du fichier d'état n'est pas celui de l'adresse de la session.
+- L'identifiant de session du fichier d'état n'est pas celui de l'adresse de la session. Depuis le 15 décembre 2026, le fichier porte aussi l'adresse (champ `adresse`), pas encore vue dans une vraie session.
 - Une branche fusionnée qui n'est pas supprimée reste affichée dans « Sessions ». Une fusion acceptée depuis l'application supprime la branche si la case reste cochée.
 - Une question gardée en réflexion n'apparaît plus dans « Aujourd'hui », seulement dans « À décider ».
 - Si l'application et une session modifient la même ligne d'un fichier en même temps, le script d'état annule la fusion et ne peut plus envoyer. La session doit réunir les deux versions à son tour suivant.

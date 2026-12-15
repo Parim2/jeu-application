@@ -387,4 +387,30 @@ test('les couleurs d\'un thème : l\'écart entre le fond et les cartes ne dépe
   assert.ok(clarte(P.surfaces('sombre', 100)['--carte']) < clarte(P.surfaces('clair', 0)['--carte']), 'le sombre le plus clair reste plus sombre que le clair le plus doux');
 });
 
+test('un fichier d\'état se lit : le lieu, et l\'adresse seulement si elle mène à une session de claude.ai', function () {
+  var nuage = P.lireEtat(JSON.stringify({ branche: 'x', session: 'abc', evenement: 'Stop', lieu: 'nuage', date: '2026-01-02T03:04:05Z', adresse: 'https://claude.ai/code/cse_01ESSAI' }), 'claude/essai');
+  assert.deepStrictEqual(nuage, { branche: 'claude/essai', evenement: 'Stop', lieu: 'nuage', date: '2026-01-02T03:04:05Z', session: 'abc', adresse: 'https://claude.ai/code/cse_01ESSAI' });
+  assert.strictEqual(P.lireEtat('{"lieu":"pc","adresse":"https://claude.ai/code/session_01PC"}', 'b').lieu, 'pc');
+  assert.strictEqual(P.lireEtat('{"lieu":"local"}', 'b').lieu, 'pc', 'les anciens fichiers du PC disaient « local »');
+  assert.strictEqual(P.lireEtat('{}', 'b').lieu, '');
+  assert.strictEqual(P.lireEtat('{}', 'b').adresse, '', 'un ancien fichier sans adresse');
+  ['https://claude.ai/code/', 'https://claude.ai/code/a/b', 'https://exemple.fr/code/cse_1', 'javascript:alert(1)', 'https://claude.ai/code/cse_1"><b>', 'http://claude.ai/code/cse_1', 42]
+    .forEach(function (a) { assert.strictEqual(P.lireEtat(JSON.stringify({ adresse: a }), 'b').adresse, '', String(a)); });
+  assert.strictEqual(P.lireEtat('{"evenement": 3, "date": null}', 'b').evenement, '', 'un champ qui n\'est pas du texte est vidé');
+  assert.strictEqual(P.lireEtat('pas du json', 'b'), null);
+  assert.strictEqual(P.lireEtat('[1]', 'b'), null);
+  assert.strictEqual(P.lireEtat('null', 'b'), null);
+});
+
+test('la demande pour le PC porte le nom exact de la tâche sur sa première ligne, et les règles à suivre', function () {
+  var t = P.demandePC('Poser l\'étagère du `haut`');
+  var lignes = t.split('\n');
+  assert.strictEqual(lignes[0], 'Tâche : Poser l\'étagère du `haut`');
+  assert.ok(/git pull --ff-only origin main/.test(t), 'récupérer main d\'abord');
+  assert.ok(/« Une session sur le PC »/.test(t), 'renvoie à la section de CLAUDE.md');
+  assert.ok(/jamais sur main/.test(t));
+  assert.ok(/sans la fusionner/.test(t));
+  assert.strictEqual(lignes.filter(function (l) { return /^Tâche : /.test(l); }).length, 1, 'une seule ligne « Tâche »');
+});
+
 console.log('\n' + reussis + ' tests réussis.');
