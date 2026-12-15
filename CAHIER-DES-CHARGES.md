@@ -135,7 +135,7 @@ Pas vérifié :
 
 ### 3. La reprise après une fusion
 
-Construit le 15 décembre 2026. Pas encore essayé sur le vrai dépôt.
+Construit le 15 décembre 2026. Un premier tour à vide a réussi sur le vrai dépôt. Aucune session n'a encore été lancée par la reprise.
 
 Quand Lucas accepte une fusion, la suite du travail repart seule, si la passation de cette fusion le demande.
 
@@ -195,11 +195,16 @@ Vérifié le 15 décembre 2026 dans la documentation de GitHub, lue dans sa sour
 
 Vérifié face à des faux : 21 essais du script, face à un faux GitHub, un faux serveur Claude et un faux dépôt Git (`python3 .github/scripts/test_reprendre_apres_fusion.py` dans le dépôt de pilotage). Ils couvrent la suite valable jusqu'à l'appel de Claude, chaque refus et chaque cas où rien ne part.
 
+Vérifié sur le vrai dépôt le 15 décembre 2026, à la fusion de la demande n° 13 du dépôt de pilotage, qui ajoutait le programme :
+
+- Le programme s'est déclenché sur la fusion même qui l'ajoutait.
+- GitHub lui a transmis le numéro de la demande (13).
+- Le programme a demandé à GitHub les fichiers de la demande et a trouvé sa passation.
+- Il a dit « Rien à lancer : la passation ne nomme aucune suite ». Les deux étapes de lancement ont été sautées, et rien n'a été écrit dans `pilotage/lancements.md`.
+
 Pas vérifié :
 
-- Que GitHub transmet le numéro de la demande fusionnée. Sa documentation se contredit sur ce point. La fusion de la branche `claude/reprise-apres-fusion` du dépôt de pilotage devrait faire un premier tour à vide, sans rien lancer, puisque sa passation ne nomme aucune suite. Le journal du programme, dans l'onglet Actions, doit dire « Rien à lancer : la passation ne nomme aucune suite ».
-- Que le programme se déclenche sur la fusion même qui l'ajoute.
-- Un vrai lancement par la reprise.
+- Un vrai lancement par la reprise, ni un refus écrit dans `pilotage/lancements.md`.
 - L'offre GitHub de Lucas, et si une carte est enregistrée.
 
 ### 4. Préciser une tâche avant de la lancer
