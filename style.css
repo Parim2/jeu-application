@@ -120,6 +120,10 @@ button:disabled, input:disabled, textarea:disabled, select:disabled { opacity: 0
 .confirmation.lancement label { font-size: 13px; font-weight: 600; }
 .confirmation.lancement .choix-etat { margin-top: 0; }
 .confirmation.lancement .rangee { gap: 8px; }
+/* Lancer sur le PC : les étapes, et la demande à copier, en lecture seule. */
+.confirmation.pc .etapes { margin: 0; padding-left: 20px; font-size: 13px; display: flex; flex-direction: column; gap: 4px; }
+.demande-pc { width: 100%; min-height: 150px; border-radius: 8px; border: 1px solid var(--champ-trait); padding: 8px 10px; color: var(--texte); background: var(--carte); resize: vertical; font-size: 12px; line-height: 1.45; }
+.confirmation.pc .succes, .confirmation.pc .erreur { font-size: 13px; padding: 8px 10px; }
 .vide { color: var(--texte-2); font-size: 14px; }
 /* La fiche d'une tâche : sa pastille sous la tâche, ses pièces jointes, l'envoi de fichiers. */
 .bloc-fiche { margin-top: 8px; display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }

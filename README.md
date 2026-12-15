@@ -21,6 +21,8 @@ Ce dépôt ne contient que le code de l'application. Les données du projet rest
 - Avec le même jeton, elle lance une session Claude pour une tâche : « Lancer… », choix du profil (modèle et effort), puis « Lancer la session ». Elle démarre le programme GitHub « Lancer une session » du dépôt de pilotage, qui appelle Claude. Le jeton de Claude reste dans un secret GitHub et ne passe jamais par le navigateur. Quand la session est créée, « Ouvrir dans Claude » l'ouvre dans sa propre fenêtre.
 - Elle n'écrase jamais un fichier changé entre-temps : elle envoie à GitHub l'empreinte de la version lue, et GitHub refuse si le fichier a bougé.
 - Les jetons sont gardés dans le navigateur de chaque appareil, et ne sont envoyés qu'à `api.github.com`.
+- Elle prépare une session sur le PC : « Lancer sur le PC… » montre la demande pour une tâche et la copie dans le presse-papiers. Lucas la colle dans une nouvelle session de l'application de bureau Claude, case « Worktree » cochée. Aucune page ne peut démarrer elle-même une session sur le PC.
+- « Sessions » montre les sessions du nuage et du PC, avec « Ouvrir dans Claude » quand le fichier d'état porte l'adresse de la session. Sur le PC, il faut que la session soit reliée par Remote Control.
 - L'état d'une session arrive à chaque fin de tour, pas en direct.
 - La branche principale fait foi : une branche n'ajoute que les fichiers qui n'y sont pas encore.
 
@@ -57,7 +59,7 @@ Aucune installation, aucune étape de construction : GitHub Pages sert les fichi
 |---|---|
 | `pilotage/taches.md` (branche principale) | Tâches |
 | `pilotage/decisions-en-attente/*.md` (toutes les branches) | À décider |
-| `pilotage/etat/<branche>.json` (chaque branche) | Sessions |
+| `pilotage/etat/<branche>.json` (chaque branche) | Sessions, du nuage et du PC |
 | Les demandes de fusion ouvertes | Fusions |
 | `pilotage/passations/*.md` (toutes les branches) | Passations |
 | `pilotage/lecons/*.md` (branche principale) | Leçons |
@@ -68,7 +70,7 @@ Aucune installation, aucune étape de construction : GitHub Pages sert les fichi
 
 ## La suite prévue
 
-Le détail est dans `CAHIER-DES-CHARGES.md` : les sessions du PC.
+Le détail est dans `CAHIER-DES-CHARGES.md`. Toutes les parties sont construites. Restent les essais de Lucas, dont la première session du PC (partie 6).
 
 La reprise après une fusion ne passe pas par l'application : c'est le programme GitHub « Reprendre après une fusion » du dépôt de pilotage. L'application montre la session lancée comme un lancement fait à la main.
 
@@ -86,6 +88,8 @@ La reprise après une fusion ne passe pas par l'application : c'est le programme
 
 - Les modules et les dispositions, dans Chromium face à un faux GitHub : changer de disposition, ajouter, retirer, élargir et déplacer un module (à la souris et par les boutons), renommer, copier et supprimer une disposition, le thème d'un module, une fenêtre détachée qui lit GitHub, suit les réglages et se ferme. Aussi sur un téléphone simulé et en thème sombre.
 
+- Les sessions du PC, dans Chromium face à un faux GitHub : « Sur le PC », « Ouvrir dans Claude », une adresse piégée ignorée, « Lancer sur le PC… » (copie, refus de copie, lecture seule). Aussi sur un téléphone simulé, en clair et en sombre. Le script d'état, face à un faux dépôt Git, dans le dépôt de pilotage.
+
 ## Ce qui n'a pas été vérifié
 
 - Les modules et les dispositions dans le navigateur de Lucas : la fenêtre détachée dans Opera GX et sur le second écran, et le glisser au doigt sur un vrai téléphone.
@@ -93,3 +97,4 @@ La reprise après une fusion ne passe pas par l'application : c'est le programme
 - Sur le vrai dépôt : répondre à une question.
 - Sur le vrai dépôt : la fiche d'une tâche (écrire, envoyer une photo, retirer, renommer), et une session qui la lit.
 - Un lancement avec les profils autres que `sonnet-moyen` : ils sont prêts, mais aucun n'a encore servi.
+- Une vraie session du PC : son fichier d'état, et l'adresse tirée de Remote Control.

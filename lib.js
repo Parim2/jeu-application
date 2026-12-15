@@ -11,6 +11,36 @@
     return branche.replace(/[^A-Za-z0-9._-]/g, '-');
   }
 
+  // Lit un fichier d'état de pilotage/etat/, écrit par le script etat.sh à chaque fin de tour.
+  // lieu : « nuage », ou « pc » pour une session de l'application de bureau (« local » dans les anciens fichiers).
+  // L'adresse de la session n'est gardée que si elle a la forme https://claude.ai/code/<identifiant>.
+  // Rend null si le fichier n'est pas un objet JSON.
+  function lireEtat(texte, branche) {
+    var e;
+    try { e = JSON.parse(texte); } catch (x) { return null; }
+    if (!e || typeof e !== 'object' || Array.isArray(e)) return null;
+    var chaine = function (v) { return typeof v === 'string' ? v : ''; };
+    var lieu = chaine(e.lieu) === 'nuage' ? 'nuage' : (e.lieu === 'pc' || e.lieu === 'local' ? 'pc' : '');
+    var adresse = /^https:\/\/claude\.ai\/code\/[A-Za-z0-9_-]+$/.test(chaine(e.adresse)) ? e.adresse : '';
+    return { branche: branche, evenement: chaine(e.evenement), lieu: lieu, date: chaine(e.date), session: chaine(e.session), adresse: adresse };
+  }
+
+  // Le texte à coller dans une nouvelle session de l'application de bureau, sur le PC (décision 2A du 15 décembre 2026).
+  // Lucas le colle lui-même : c'est sa demande. Le nom de la tâche est sur la première ligne, tel qu'écrit dans le tableau.
+  function demandePC(tache) {
+    return [
+      'Tâche : ' + tache,
+      '',
+      'Session ouverte sur le PC pour cette seule tâche de pilotage/taches.md. La ligne « Tâche » ci-dessus donne son nom exact.',
+      '',
+      '1. Récupère d\'abord la branche principale : git pull --ff-only origin main. La tâche ou sa fiche ont pu changer depuis le téléphone.',
+      '2. Lis CLAUDE.md et suis ses règles, en particulier « Avant de travailler » et « Une session sur le PC ».',
+      '3. Cherche la ligne de cette tâche dans pilotage/taches.md. Si elle n\'existe pas, si plusieurs lignes portent ce nom, ou si son état est « fait », arrête-toi et dis-le, sans rien modifier.',
+      '4. Travaille sur ta branche, jamais sur main.',
+      '5. Termine comme le dit CLAUDE.md : état de la tâche, passation, branche poussée, puis une demande de fusion vers main, sans la fusionner.'
+    ].join('\n');
+  }
+
   // Retire les marques simples du markdown pour un affichage en texte.
   function texteSimple(s) {
     return String(s || '').replace(/\*\*/g, '').replace(/`/g, '').trim();
@@ -588,7 +618,7 @@
     MODULES: MODULES, LARGEURS: LARGEURS, HAUTEURS: HAUTEURS, THEMES_MODULE: THEMES_MODULE, LUM_DEFAUT: LUM_DEFAUT,
     moduleConnu: moduleConnu, nouveauModule: nouveauModule, dispositionsParDefaut: dispositionsParDefaut, lireDispositions: lireDispositions,
     deplacer: deplacer, idDisposition: idDisposition, surfaces: surfaces,
-    nomEtat: nomEtat, texteSimple: texteSimple, lireTableau: lireTableau, lireTaches: lireTaches, lireProfils: lireProfils,
+    nomEtat: nomEtat, lireEtat: lireEtat, demandePC: demandePC, texteSimple: texteSimple, lireTableau: lireTableau, lireTaches: lireTaches, lireProfils: lireProfils,
     lireLancements: lireLancements, dernierLancement: dernierLancement, sections: sections, lireDecision: lireDecision, ilYA: ilYA,
     ecrireReponse: ecrireReponse, changerEtatTache: changerEtatTache, lireIdees: lireIdees, ajouterIdee: ajouterIdee,
     dateDuJour: dateDuJour, versBase64: versBase64, depuisBase64: depuisBase64, octetsVersBase64: octetsVersBase64,

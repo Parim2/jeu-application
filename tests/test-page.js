@@ -70,7 +70,14 @@ function nouveauGithub() {
       main: copie(COMMUNS, FICHES),
       'claude/essai-lore': copie(COMMUNS, {
         'pilotage/decisions-en-attente/2026-01-06-couleur.md': question('<img src=x onerror="window.piege=1"> Quelle couleur ?', 'en_attente', ['Rouge', 'Bleue']),
-        'pilotage/etat/claude-essai-lore.json': JSON.stringify({ branche: 'claude/essai-lore', evenement: 'Stop', lieu: 'nuage', date: new Date().toISOString() })
+        'pilotage/etat/claude-essai-lore.json': JSON.stringify({ branche: 'claude/essai-lore', evenement: 'Stop', lieu: 'nuage', date: new Date().toISOString(), adresse: 'https://claude.ai/code/cse_01NUAGE' })
+      }),
+      // Une session du PC reliée par Remote Control, qui attend une réponse, et un ancien fichier du PC avec une adresse piégée.
+      'claude/essai-pc': copie(COMMUNS, {
+        'pilotage/etat/claude-essai-pc.json': JSON.stringify({ branche: 'claude/essai-pc', evenement: 'Notification', lieu: 'pc', date: new Date().toISOString(), adresse: 'https://claude.ai/code/session_01PC' })
+      }),
+      'ancien-pc': copie(COMMUNS, {
+        'pilotage/etat/ancien-pc.json': JSON.stringify({ branche: 'ancien-pc', evenement: 'Stop', lieu: 'local', date: new Date().toISOString(), adresse: 'javascript:window.piege=2' })
       }),
       'fusion-prete': copie(COMMUNS, { 'notes/nouveau.md': 'Nouveau\n' }),
       'brouillon': copie(COMMUNS),
@@ -726,6 +733,57 @@ async function capture(page, nom) {
     assert.match(await page.getByLabel(/Tes précisions/).inputValue(), /30 kg/);
   });
 
+  await essai('les sessions du PC s\'affichent « Sur le PC » ; « Ouvrir dans Claude » ouvre l\'adresse de leur fichier d\'état, jamais une adresse douteuse', async function () {
+    await menu(page, 'Sessions');
+    await page.evaluate(function () { window.ouvertures = []; window.open = function (u, n, f) { window.ouvertures.push([u, n, f]); return null; }; });
+    var ligne = function (b) { return page.locator('.ligne', { has: page.locator('.nom', { hasText: new RegExp('^' + b + '$') }) }); };
+    assert.match(await ligne('claude/essai-pc').textContent(), /Sur le PC/);
+    assert.match(await ligne('claude/essai-pc').locator('.pastille').textContent(), /Attend/);
+    assert.match(await ligne('claude/essai-lore').textContent(), /Dans le nuage/);
+    assert.match(await ligne('ancien-pc').textContent(), /Sur le PC/, 'un ancien fichier « local » est une session du PC');
+    await ligne('claude/essai-pc').getByRole('link', { name: 'Ouvrir dans Claude' }).click();
+    await ligne('claude/essai-lore').getByRole('link', { name: 'Ouvrir dans Claude' }).click();
+    var o = await page.evaluate(function () { return window.ouvertures; });
+    assert.deepStrictEqual(o.map(function (x) { return x[0]; }), ['https://claude.ai/code/session_01PC', 'https://claude.ai/code/cse_01NUAGE']);
+    assert.match(o[0][2], /noopener/);
+    assert.match(o[0][2], /popup/);
+    assert.strictEqual(await ligne('ancien-pc').getByRole('link', { name: 'Ouvrir dans Claude' }).count(), 0, 'une adresse douteuse n\'est pas proposée');
+    assert.strictEqual(await page.locator('a[href^="javascript"]').count(), 0);
+    assert.strictEqual(await page.evaluate(function () { return window.piege; }), undefined);
+    await capture(page, '11-sessions-pc');
+  });
+
+  await essai('« Lancer sur le PC… » montre la demande et la copie dans le presse-papiers, sans rien écrire sur GitHub', async function () {
+    await page.context().grantPermissions(['clipboard-read', 'clipboard-write'], { origin: adresse.replace(/\/$/, '') });
+    await menu(page, 'Tâches');
+    var porte = function () { return page.locator('.tache', { hasText: 'Peindre la porte' }); };
+    assert.strictEqual(await page.locator('.tache', { hasText: 'Ranger l\'atelier' }).getByRole('button', { name: 'Lancer sur le PC…' }).count(), 0, 'pas sur une tâche faite');
+    var n = ecritures(g).length;
+    await porte().getByRole('button', { name: 'Lancer sur le PC…' }).click();
+    var attendu = require('../lib.js').demandePC('Peindre la porte');
+    assert.strictEqual(await page.locator('#demande-pc').inputValue(), attendu);
+    assert.strictEqual(await page.locator('#demande-pc').getAttribute('readonly'), '');
+    assert.match(await porte().locator('.etapes').textContent(), /Worktree/);
+    var lien = porte().getByRole('link', { name: 'claude.ai/code', exact: true });
+    assert.strictEqual(await lien.getAttribute('href'), 'https://claude.ai/code');
+    assert.strictEqual(await lien.getAttribute('target'), '_blank');
+    await capture(page, '12-lancer-sur-le-pc');
+    await porte().getByRole('button', { name: 'Copier la demande' }).click();
+    await porte().locator('.succes', { hasText: 'Demande copiée' }).waitFor();
+    assert.strictEqual(await page.evaluate(function () { return navigator.clipboard.readText(); }), attendu);
+
+    // Le navigateur refuse la copie : le texte est sélectionné pour une copie à la main.
+    await page.evaluate(function () { navigator.clipboard.writeText = function () { return Promise.reject(new Error('refus')); }; });
+    await porte().getByRole('button', { name: 'Copier la demande' }).click();
+    await porte().locator('.erreur', { hasText: 'refusé la copie' }).waitFor();
+    var choix = await page.evaluate(function () { var z = document.activeElement; return [z.id, z.selectionStart, z.selectionEnd, z.value.length]; });
+    assert.deepStrictEqual(choix, ['demande-pc', 0, attendu.length, attendu.length]);
+
+    await porte().getByRole('button', { name: 'Fermer' }).click();
+    assert.strictEqual(await page.locator('#demande-pc').count(), 0);
+    assert.strictEqual(ecritures(g).length, n, 'rien n\'est écrit sur GitHub');
+  });
+
   await essai('aucune erreur dans la console de la page', async function () {
     assert.deepStrictEqual(page.erreurs, []);
   });
@@ -736,7 +794,11 @@ async function capture(page, nom) {
     var p = await ouvrir(navigateur, adresse, g2, { jeton: 'LECTURE' });
     assert.strictEqual(await p.locator('select').count(), 0);
     assert.strictEqual(await p.getByRole('button', { name: 'Lancer…' }).count(), 0);
-    assert.strictEqual(await p.getByRole('link', { name: 'Ouvrir dans Claude' }).count(), 1, 'ouvrir une session reste possible en lecture');
+    assert.strictEqual(await p.locator('.tache').getByRole('link', { name: 'Ouvrir dans Claude' }).count(), 1, 'ouvrir une session reste possible en lecture');
+    var porteLecture = p.locator('.tache', { hasText: 'Peindre la porte' });
+    await porteLecture.getByRole('button', { name: 'Lancer sur le PC…' }).click();
+    assert.match(await p.locator('#demande-pc').inputValue(), /^Tâche : Peindre la porte\n/, 'la demande pour le PC n\'écrit rien : elle reste proposée en lecture');
+    await porteLecture.getByRole('button', { name: 'Fermer' }).click();
     assert.strictEqual(await p.getByRole('button', { name: 'Préciser…' }).count(), 0);
     await p.locator('.tache', { hasText: 'Ranger l\'atelier' }).getByRole('button', { name: 'Voir la fiche' }).click();
     await p.waitForSelector('text=Les outils au mur.');
@@ -819,6 +881,49 @@ async function capture(page, nom) {
     await p.locator('.tache', { hasText: 'Ranger l\'atelier' }).getByRole('button', { name: 'Préciser…' }).click();
     await p.waitForFunction(function () { var i = document.querySelector('img.apercu'); return i && i.naturalWidth === 1; });
     await capture(p, '20-sombre-fiche');
+    assert.deepStrictEqual(p.erreurs, []);
+    await p.context().close();
+  });
+
+  // ---------- Les sessions du PC (partie 6) ----------
+
+  await essai('sur un téléphone, en clair et en sombre : les sessions du PC et la demande pour le PC tiennent dans l\'écran', async function () {
+    var tel = require('playwright').devices['iPhone 13'];
+    var clarteDe = function (rgb) { var c = rgb.match(/\d+/g).map(Number); return (Math.max(c[0], c[1], c[2]) + Math.min(c[0], c[1], c[2])) / 2; };
+    var largeurOk = function (p) { return p.evaluate(function () { return document.documentElement.scrollWidth; }).then(function (l) { return l <= tel.viewport.width; }); };
+    var themes = ['clair', 'sombre'];
+    for (var i = 0; i < themes.length; i++) {
+      var p = await ouvrir(navigateur, adresse, nouveauGithub(), { jetonEcriture: 'ECRITURE', theme: themes[i] }, tel);
+      // Sur l'accueil « Téléphone », le module « Sessions récentes » montre la session du PC et son lien.
+      var pc = p.locator('.module[data-type="sessions"] .ligne', { hasText: 'claude/essai-pc' });
+      assert.match(await pc.textContent(), /Sur le PC/);
+      assert.strictEqual(await pc.getByRole('link', { name: 'Ouvrir dans Claude' }).count(), 1);
+      assert.ok(await largeurOk(p), 'l\'accueil tient dans l\'écran (' + themes[i] + ')');
+      await capture(p, '21-telephone-sessions-' + themes[i]);
+      await menu(p, 'Tâches');
+      await p.locator('.tache', { hasText: 'Peindre la porte' }).getByRole('button', { name: 'Lancer sur le PC…' }).click();
+      var zone = p.locator('#demande-pc');
+      await zone.waitFor();
+      assert.ok(await largeurOk(p), 'la demande tient dans l\'écran (' + themes[i] + ')');
+      var boite = await zone.boundingBox();
+      assert.ok(boite.x >= 0 && boite.x + boite.width <= tel.viewport.width, 'le champ tient dans la largeur');
+      var couleurs = await zone.evaluate(function (e) { var s = getComputedStyle(e); return [s.backgroundColor, s.color]; });
+      if (themes[i] === 'sombre') assert.ok(clarteDe(couleurs[0]) < 70 && clarteDe(couleurs[1]) > 180, 'texte clair sur fond sombre : ' + couleurs);
+      else assert.ok(clarteDe(couleurs[0]) > 180 && clarteDe(couleurs[1]) < 80, 'texte sombre sur fond clair : ' + couleurs);
+      await capture(p, '22-telephone-demande-pc-' + themes[i]);
+      assert.deepStrictEqual(p.erreurs, []);
+      await p.context().close();
+    }
+  });
+
+  await essai('en thème sombre, sur ordinateur : la liste des sessions et la demande pour le PC se lisent', async function () {
+    var p = await ouvrir(navigateur, adresse, nouveauGithub(), { jetonEcriture: 'ECRITURE', theme: 'sombre' });
+    await menu(p, 'Sessions');
+    await p.locator('.ligne', { hasText: 'claude/essai-pc' }).getByRole('link', { name: 'Ouvrir dans Claude' }).waitFor();
+    await capture(p, '23-sombre-sessions');
+    await menu(p, 'Tâches');
+    await p.locator('.tache', { hasText: 'Peindre la porte' }).getByRole('button', { name: 'Lancer sur le PC…' }).click();
+    await capture(p, '24-sombre-demande-pc');
     assert.deepStrictEqual(p.erreurs, []);
     await p.context().close();
   });
