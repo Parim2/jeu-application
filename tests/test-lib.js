@@ -310,4 +310,81 @@ test('les tailles en français', function () {
   assert.strictEqual(P.tailleLisible(5 * 1024 * 1024), '5,0 Mo');
 });
 
+// ---------- Modules et dispositions ----------
+
+test('les dispositions par défaut : Aujourd\'hui, Conception, Construction, Revue de la semaine et Téléphone', function () {
+  var d = P.dispositionsParDefaut();
+  assert.deepStrictEqual(d.liste.map(function (x) { return x.nom; }), ['Aujourd\'hui', 'Conception', 'Construction', 'Revue de la semaine', 'Téléphone']);
+  assert.deepStrictEqual(d.active, { large: 'aujourdhui', etroit: 'telephone' });
+  assert.deepStrictEqual(d.liste[4].modules.map(function (m) { return m.type; }), ['decider', 'noter', 'fusions', 'sessions']);
+  d.liste.forEach(function (x) { x.modules.forEach(function (m) { assert.ok(P.moduleConnu(m.type), m.type); }); });
+  assert.notStrictEqual(P.dispositionsParDefaut().liste, d.liste, 'une copie neuve à chaque appel');
+  // Relues telles quelles, elles ne changent pas.
+  assert.deepStrictEqual(P.lireDispositions(JSON.stringify(d)), d);
+});
+
+test('une mémoire vide ou illisible redonne les dispositions par défaut', function () {
+  var defaut = P.dispositionsParDefaut();
+  [null, '', 'pas du json', '42', '{"liste": "non"}', '{"liste": []}', '{"liste": [{"id": "Majuscules", "nom": "x", "modules": []}]}'].forEach(function (t) {
+    assert.deepStrictEqual(P.lireDispositions(t), defaut, String(t));
+  });
+});
+
+test('une disposition abîmée est réparée : ce qui est inconnu ou en double est écarté', function () {
+  var d = P.lireDispositions(JSON.stringify({
+    active: { large: 'inconnue', etroit: 'a' },
+    liste: [
+      { id: 'a', nom: '  Ma   disposition ', modules: [
+        { type: 'sessions', largeur: 'immense', hauteur: 'grande', theme: 'sombre', lum: 70 },
+        { type: 'sessions', largeur: 'tiers' },
+        { type: 'galerie' },
+        null,
+        { type: 'taches', largeur: 'pleine', theme: 'violet', lum: 20 },
+        { type: 'lecons', theme: 'clair', lum: 400 },
+        { type: 'idees', theme: 'page', lum: 50 }
+      ] },
+      { id: 'a', nom: 'Double', modules: [] },
+      { id: 'b', nom: '   ', modules: [] },
+      { id: 'c', nom: 'Sans modules' }
+    ]
+  }));
+  assert.deepStrictEqual(d.liste.map(function (x) { return x.id; }), ['a', 'c']);
+  assert.strictEqual(d.liste[0].nom, 'Ma disposition');
+  assert.deepStrictEqual(d.liste[0].modules, [
+    { type: 'sessions', largeur: 'moitie', hauteur: 'grande', theme: 'sombre', lum: 70 },
+    { type: 'taches', largeur: 'pleine', hauteur: 'auto', theme: 'page', lum: null },
+    { type: 'lecons', largeur: 'moitie', hauteur: 'auto', theme: 'clair', lum: null },
+    { type: 'idees', largeur: 'moitie', hauteur: 'auto', theme: 'page', lum: null }
+  ]);
+  assert.deepStrictEqual(d.liste[1].modules, []);
+  assert.deepStrictEqual(d.active, { large: 'a', etroit: 'a' }, 'une disposition active inconnue retombe sur la première');
+});
+
+test('déplacer un module rend une nouvelle liste, sans toucher à l\'ancienne', function () {
+  var l = ['a', 'b', 'c', 'd'];
+  assert.deepStrictEqual(P.deplacer(l, 0, 2), ['b', 'c', 'a', 'd']);
+  assert.deepStrictEqual(P.deplacer(l, 3, 0), ['d', 'a', 'b', 'c']);
+  assert.deepStrictEqual(P.deplacer(l, 1, 1), l);
+  assert.deepStrictEqual(P.deplacer(l, 1, 99), ['a', 'c', 'd', 'b']);
+  assert.deepStrictEqual(P.deplacer(l, 9, 0), l);
+  assert.deepStrictEqual(l, ['a', 'b', 'c', 'd']);
+});
+
+test('l\'identifiant d\'une nouvelle disposition vient de son nom, sans prendre celui d\'une autre', function () {
+  assert.strictEqual(P.idDisposition('Copie de Revue de la semaine', []), 'copie-de-revue-de-la-semaine');
+  assert.strictEqual(P.idDisposition('Conception', ['conception']), 'conception-2');
+  assert.strictEqual(P.idDisposition('!!!', []), 'disposition');
+  assert.ok(/^[a-z0-9-]{1,40}$/.test(P.idDisposition('Une disposition au nom vraiment très très très long', [])));
+});
+
+test('les couleurs d\'un thème : l\'écart entre le fond et les cartes ne dépend pas de la luminosité', function () {
+  var clarte = function (hsl) { return Number(/ ([\d.]+)%\)$/.exec(hsl)[1]); };
+  ['clair', 'sombre'].forEach(function (t) {
+    var bas = P.surfaces(t, 0), haut = P.surfaces(t, 100);
+    assert.ok(clarte(haut['--carte']) > clarte(bas['--carte']), t + ' : plus lumineux à droite');
+    assert.strictEqual((clarte(bas['--carte']) - clarte(bas['--fond'])).toFixed(1), (clarte(haut['--carte']) - clarte(haut['--fond'])).toFixed(1));
+  });
+  assert.ok(clarte(P.surfaces('sombre', 100)['--carte']) < clarte(P.surfaces('clair', 0)['--carte']), 'le sombre le plus clair reste plus sombre que le clair le plus doux');
+});
+
 console.log('\n' + reussis + ' tests réussis.');

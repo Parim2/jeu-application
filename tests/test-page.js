@@ -285,19 +285,21 @@ async function essai(nom, f) {
   catch (e) { console.log('ÉCHEC ' + nom + '\n     ' + (e && e.stack || e)); process.exitCode = 1; }
 }
 
-async function ouvrir(navigateur, adresse, g, reglages, options) {
+// Le faux GitHub est branché sur tout le contexte : une fenêtre détachée le voit aussi.
+async function ouvrir(navigateur, adresse, g, reglages, options, avant) {
   var contexte = await navigateur.newContext(options || { viewport: { width: 1280, height: 900 } });
   await contexte.addInitScript(function (r) {
     if (!localStorage.getItem('atelier.reglages')) localStorage.setItem('atelier.reglages', JSON.stringify(r));
   }, reglages);
+  if (avant) await contexte.addInitScript(avant);
   var page = await contexte.newPage();
   page.erreurs = [];
   page.on('pageerror', function (e) { page.erreurs.push(String(e)); });
   page.on('console', function (m) { if (m.type() === 'error' && !/Failed to load resource/.test(m.text())) page.erreurs.push(m.text()); });
-  await page.route('https://fonts.googleapis.com/**', function (r) { return r.fulfill({ status: 200, contentType: 'text/css', body: '' }); });
-  await page.route('https://api.github.com/**', function (r) { return servir(g, r); });
+  await contexte.route('https://fonts.googleapis.com/**', function (r) { return r.fulfill({ status: 200, contentType: 'text/css', body: '' }); });
+  await contexte.route('https://api.github.com/**', function (r) { return servir(g, r); });
   await page.goto(adresse);
-  await page.waitForSelector('text=Attend ta réponse');
+  await page.waitForSelector('#horodatage:has-text("Vérifié")');
   return page;
 }
 
@@ -314,7 +316,16 @@ function dimensionsJpeg(o) {
 function ecritures(g) { return g.appels.filter(function (a) { return a.methode !== 'GET' && a.methode !== 'OPTIONS'; }); }
 function differences(avant, apres) { var a = avant.split('\n'); return apres.split('\n').filter(function (l, i) { return l !== a[i]; }); }
 
-function menu(page, nom) { return page.locator('.menu-liens button', { hasText: nom }).click(); }
+// Ouvre une rubrique ou une disposition. Sur un téléphone, par la barre d'onglets, ou par « Plus » si elle n'y est pas.
+async function menu(page, nom) {
+  var onglets = page.locator('#onglets');
+  if (await onglets.isVisible()) {
+    var onglet = onglets.getByRole('button', { name: nom, exact: false });
+    if (await onglet.count()) return onglet.first().click();
+    await onglets.getByRole('button', { name: 'Plus' }).click();
+  }
+  return page.locator('.menu-liens button', { hasText: nom }).first().click();
+}
 function compteur(page, nom) { return page.locator('.compteur', { hasText: nom }).locator('.valeur').textContent(); }
 // Attend la fin des animations de mise à jour : une capture prise pendant l'une d'elles montre deux écrans mêlés.
 async function capture(page, nom) {
@@ -810,6 +821,280 @@ async function capture(page, nom) {
     await capture(p, '20-sombre-fiche');
     assert.deepStrictEqual(p.erreurs, []);
     await p.context().close();
+  });
+
+  // ---------- Modules et dispositions (partie 5) ----------
+
+  // Après un changement, la page redessine par une transition animée : on attend qu'elle soit finie avant de lire.
+  var calme = function (p) { return p.waitForFunction(function () { return !document.documentElement.matches(':active-view-transition'); }); };
+  var titre = async function (p) { await calme(p); return p.locator('h1').textContent(); };
+  var attribut = async function (loc, nom) { await calme(loc.page()); return loc.getAttribute(nom); };
+  var typesAffiches = async function (p) { await calme(p); return p.locator('.grille-modules > .module').evaluateAll(function (l) { return l.map(function (e) { return e.getAttribute('data-type'); }); }); };
+  var memoire = async function (p) { await calme(p); return p.evaluate(function () { return JSON.parse(localStorage.getItem('atelier.dispositions') || 'null'); }); };
+  var module = function (p, type) { return p.locator('.grille-modules > .module[data-type="' + type + '"]'); };
+  var fond = async function (loc) { await calme(loc.page()); return loc.evaluate(function (e) { return getComputedStyle(e).backgroundColor; }); };
+  // La clarté d'une couleur « rgb(r, g, b) », de 0 à 255.
+  var clarte = function (rgb) { var c = rgb.match(/\d+/g).map(Number); return (Math.max(c[0], c[1], c[2]) + Math.min(c[0], c[1], c[2])) / 2; };
+
+  await essai('l\'accueil est la disposition « Aujourd\'hui », faite de modules ; le menu liste les cinq dispositions', async function () {
+    var g7 = nouveauGithub();
+    var p = await ouvrir(navigateur, adresse, g7, DEUX);
+    assert.deepStrictEqual(await p.locator('#menu-liens [aria-labelledby="titre-dispositions"] button').allTextContents(),
+      ['Aujourd\'hui', 'Conception', 'Construction', 'Revue de la semaine', 'Téléphone']);
+    assert.deepStrictEqual(await typesAffiches(p), ['compteurs', 'decider', 'sessions', 'taches', 'fusions', 'passation']);
+    assert.strictEqual(await titre(p), 'Aujourd\'hui');
+    assert.strictEqual(await compteur(p, 'Attend ta réponse'), '3');
+    assert.strictEqual(await p.locator('.module-reglages').count(), 0, 'rien ne se déplace par erreur hors du mode modification');
+    await capture(p, '21-accueil-modules');
+    await menu(p, 'Conception');
+    assert.deepStrictEqual(await typesAffiches(p), ['decider', 'noter', 'idees', 'passation', 'lecons']);
+    await capture(p, '22-conception');
+    await menu(p, 'Construction');
+    assert.deepStrictEqual(await typesAffiches(p), ['compteurs', 'sessions', 'fusions', 'taches']);
+    await p.reload();
+    await p.waitForSelector('#horodatage:has-text("Vérifié")');
+    assert.strictEqual(await titre(p), 'Construction', 'le choix est gardé après un rechargement');
+    // « Ouvrir en grand » mène à la rubrique.
+    await module(p, 'fusions').getByRole('button', { name: 'Ouvrir en grand' }).click();
+    await p.waitForSelector('h1:has-text("Fusions")');
+    assert.deepStrictEqual(p.erreurs, []);
+    await p.context().close();
+  });
+
+  await essai('en mode modification : ajouter, retirer, élargir, avancer et reculer un module, tout gardé dans le navigateur, rien écrit sur GitHub', async function () {
+    var g8 = nouveauGithub();
+    var p = await ouvrir(navigateur, adresse, g8, DEUX);
+    await menu(p, 'Construction');
+    await p.getByRole('button', { name: 'Modifier la disposition' }).click();
+    await p.getByLabel('Ajouter un module').selectOption({ label: 'Leçons' });
+    await p.getByRole('button', { name: 'Ajouter', exact: true }).click();
+    assert.deepStrictEqual(await typesAffiches(p), ['compteurs', 'sessions', 'fusions', 'taches', 'lecons']);
+    assert.strictEqual(await p.getByLabel('Ajouter un module').locator('option', { hasText: 'Leçons' }).count(), 0, 'un module ne s\'ajoute qu\'une fois');
+    await p.getByRole('button', { name: 'Retirer « Compteurs »' }).click();
+    await p.getByRole('button', { name: 'Avancer « Leçons »' }).click();
+    await p.getByRole('button', { name: 'Reculer « Sessions récentes »' }).click();
+    assert.deepStrictEqual(await typesAffiches(p), ['fusions', 'sessions', 'lecons', 'taches']);
+    assert.ok(await p.getByRole('button', { name: 'Avancer « Fusions à relire »' }).isDisabled());
+    await p.locator('#largeur-lecons').selectOption('pleine');
+    await p.locator('#hauteur-taches').selectOption('moyenne');
+    assert.match(await attribut(module(p, 'lecons'), 'class'), /largeur-pleine/);
+    var l = await module(p, 'lecons').boundingBox(), gr = await p.locator('.grille-modules').boundingBox();
+    assert.ok(Math.abs(l.width - gr.width) < 2, 'un module « Toute la ligne » prend la largeur de la grille');
+    var corps = await module(p, 'taches').locator('.module-corps').boundingBox();
+    assert.ok(corps.height <= 362, 'une hauteur moyenne défile au-delà de 360 px (' + corps.height + ')');
+    await capture(p, '23-modification');
+    await p.getByRole('button', { name: 'Terminer' }).click();
+    var m = await memoire(p);
+    var c = m.liste.filter(function (d) { return d.id === 'construction'; })[0];
+    assert.deepStrictEqual(c.modules.map(function (x) { return x.type + ':' + x.largeur + ':' + x.hauteur; }),
+      ['fusions:moitie:auto', 'sessions:moitie:auto', 'lecons:pleine:auto', 'taches:pleine:moyenne']);
+    assert.deepStrictEqual(ecritures(g8), [], 'les dispositions ne s\'écrivent pas dans le dépôt');
+    assert.deepStrictEqual(p.erreurs, []);
+    await p.context().close();
+  });
+
+  await essai('glisser un module à la souris le pose avant celui visé', async function () {
+    var g9 = nouveauGithub();
+    var p = await ouvrir(navigateur, adresse, g9, DEUX, { viewport: { width: 1280, height: 4000 } });
+    await p.getByRole('button', { name: 'Modifier la disposition' }).click();
+    var poignee = await module(p, 'fusions').locator('.poignee').boundingBox();
+    var cible = await module(p, 'decider').boundingBox();
+    await p.mouse.move(poignee.x + poignee.width / 2, poignee.y + poignee.height / 2);
+    await p.mouse.down();
+    await p.mouse.move(cible.x + 20, cible.y + cible.height / 2, { steps: 12 });
+    assert.match(await attribut(module(p, 'decider'), 'class'), /cible-avant/, 'la place visée est montrée');
+    await p.mouse.up();
+    assert.deepStrictEqual(await typesAffiches(p), ['compteurs', 'fusions', 'decider', 'sessions', 'taches', 'passation']);
+    // Et après le dernier : la moitié droite d'un module.
+    poignee = await module(p, 'compteurs').locator('.poignee').boundingBox();
+    cible = await module(p, 'passation').boundingBox();
+    await p.mouse.move(poignee.x + poignee.width / 2, poignee.y + poignee.height / 2);
+    await p.mouse.down();
+    await p.mouse.move(cible.x + cible.width - 20, cible.y + cible.height / 2, { steps: 12 });
+    await p.mouse.up();
+    assert.deepStrictEqual(await typesAffiches(p), ['fusions', 'decider', 'sessions', 'taches', 'passation', 'compteurs']);
+    assert.deepStrictEqual((await memoire(p)).liste[0].modules.map(function (x) { return x.type; }), ['fusions', 'decider', 'sessions', 'taches', 'passation', 'compteurs']);
+    assert.deepStrictEqual(p.erreurs, []);
+    await p.context().close();
+  });
+
+  await essai('renommer, copier puis supprimer une disposition, après une confirmation', async function () {
+    var g10 = nouveauGithub();
+    var p = await ouvrir(navigateur, adresse, g10, DEUX);
+    await menu(p, 'Revue de la semaine');
+    await p.getByRole('button', { name: 'Modifier la disposition' }).click();
+    await p.getByLabel('Son nom').fill('  ');
+    await p.getByRole('button', { name: 'Renommer' }).click();
+    await p.waitForSelector('.erreur:has-text("ne peut pas être vide")');
+    await p.getByLabel('Son nom').fill('Revue du <b>lundi</b>');
+    await p.getByRole('button', { name: 'Renommer' }).click();
+    assert.strictEqual(await titre(p), 'Revue du <b>lundi</b>', 'le nom s\'affiche comme du texte');
+    await p.getByRole('button', { name: 'Nouvelle disposition, copie de celle-ci' }).click();
+    assert.strictEqual(await titre(p), 'Copie de Revue du <b>lundi</b>');
+    assert.deepStrictEqual(await typesAffiches(p), ['passations', 'lecons', 'taches', 'idees', 'fusions']);
+    await p.getByRole('button', { name: 'Supprimer cette disposition…' }).click();
+    await p.getByRole('button', { name: /^Oui, supprimer/ }).click();
+    var m = await memoire(p);
+    assert.deepStrictEqual(m.liste.map(function (d) { return d.nom; }), ['Aujourd\'hui', 'Conception', 'Construction', 'Revue du <b>lundi</b>', 'Téléphone']);
+    assert.strictEqual(await titre(p), 'Aujourd\'hui', 'on retombe sur une disposition qui existe');
+    // Les dispositions d'origine reviennent depuis les réglages, après une confirmation.
+    await menu(p, 'Réglages');
+    await p.getByRole('button', { name: 'Remettre les dispositions d\'origine…' }).click();
+    await p.getByRole('button', { name: 'Oui, remettre les dispositions d\'origine' }).click();
+    assert.strictEqual((await memoire(p)).liste[3].nom, 'Revue de la semaine');
+    assert.deepStrictEqual(ecritures(g10), []);
+    assert.deepStrictEqual(p.erreurs, []);
+    await p.context().close();
+  });
+
+  await essai('une mémoire de dispositions abîmée ne casse pas la page', async function () {
+    var g11 = nouveauGithub();
+    var p = await ouvrir(navigateur, adresse, g11, DEUX, null, function () {
+      localStorage.setItem('atelier.dispositions', '{"liste": [{"id": "x", "nom": "Ma vue", "modules": [{"type": "inconnu"}, {"type": "lecons", "largeur": "immense"}]}], "active": 7}');
+    });
+    assert.strictEqual(await titre(p), 'Ma vue');
+    assert.deepStrictEqual(await typesAffiches(p), ['lecons']);
+    assert.deepStrictEqual(p.erreurs, []);
+    await p.context().close();
+  });
+
+  await essai('un module a son propre thème et sa luminosité, sans changer la page', async function () {
+    var g12 = nouveauGithub();
+    var p = await ouvrir(navigateur, adresse, g12, { jetonEcriture: 'ECRITURE', theme: 'clair' });
+    var avant = await fond(module(p, 'sessions'));
+    await p.getByRole('button', { name: 'Modifier la disposition' }).click();
+    await p.locator('#theme-sessions').selectOption('sombre');
+    assert.strictEqual(await attribut(module(p, 'sessions'), 'data-theme'), 'sombre');
+    assert.strictEqual(await p.evaluate(function () { return document.documentElement.getAttribute('data-theme'); }), 'clair', 'la page reste claire');
+    var sombre = await fond(module(p, 'sessions'));
+    assert.ok(clarte(sombre) < 70 && clarte(avant) > 180, 'le module passe au sombre (' + avant + ' puis ' + sombre + ')');
+    var texte = await module(p, 'sessions').locator('h2').evaluate(function (e) { return getComputedStyle(e).color; });
+    assert.ok(clarte(texte) > 180, 'son texte passe au clair (' + texte + ')');
+    assert.ok(clarte(await fond(module(p, 'decider'))) > 180, 'les autres modules restent clairs');
+    await p.locator('#lum-sessions').fill('100');
+    var plus = await fond(module(p, 'sessions'));
+    assert.ok(clarte(plus) > clarte(sombre), 'la luminosité du module se règle (' + sombre + ' puis ' + plus + ')');
+    await p.locator('#lum-sessions').dispatchEvent('change');
+    var s12 = (await memoire(p)).liste[0].modules.filter(function (x) { return x.type === 'sessions'; })[0];
+    assert.deepStrictEqual([s12.theme, s12.lum], ['sombre', 100]);
+    await p.getByRole('button', { name: 'Terminer' }).click();
+    await capture(p, '24-module-sombre');
+    // Retour à « Comme la page ».
+    await p.getByRole('button', { name: 'Modifier la disposition' }).click();
+    await p.locator('#theme-sessions').selectOption('page');
+    assert.strictEqual(await attribut(module(p, 'sessions'), 'data-theme'), null);
+    assert.deepStrictEqual(p.erreurs, []);
+    await p.context().close();
+  });
+
+  await essai('détacher un module l\'ouvre seul dans sa propre fenêtre, qui lit GitHub et suit ses réglages ; « Ramener ici » la ferme', async function () {
+    var g13 = nouveauGithub();
+    var p = await ouvrir(navigateur, adresse, g13, DEUX);
+    var attente = p.waitForEvent('popup');
+    await module(p, 'sessions').getByRole('button', { name: 'Détacher' }).click();
+    var f = await attente;
+    assert.match(f.url(), /\?disposition=aujourdhui&module=sessions$/);
+    f.erreurs = [];
+    f.on('pageerror', function (e) { f.erreurs.push(String(e)); });
+    await f.waitForSelector('#horodatage:has-text("Vérifié")');
+    assert.strictEqual(await f.locator('.module').count(), 1);
+    assert.strictEqual(await f.locator('.module h2').textContent(), 'Sessions récentes');
+    assert.ok(await f.locator('text=claude/essai-lore').count() > 0, 'la fenêtre lit le dépôt elle-même');
+    assert.strictEqual(await f.title(), 'Atelier · Sessions récentes · Aujourd\'hui');
+    assert.ok(!(await f.locator('#menu-liens').isVisible()), 'pas de menu dans la fenêtre détachée');
+    await capture(f, '25-fenetre-detachee');
+    // La fenêtre principale garde sa place, marquée « dans une autre fenêtre ».
+    await p.waitForSelector('.module.detache[data-type="sessions"]');
+    assert.strictEqual(await module(p, 'sessions').locator('text=claude/essai-lore').count(), 0);
+    await capture(p, '26-principale-avec-detache');
+    // Un thème choisi dans la fenêtre principale passe à la fenêtre détachée.
+    await p.getByRole('button', { name: 'Modifier la disposition' }).click();
+    await p.locator('#theme-sessions').selectOption('sombre');
+    await f.waitForFunction(function () { return document.documentElement.getAttribute('data-theme') === 'sombre'; });
+    await capture(f, '27-fenetre-detachee-sombre');
+    // « Ouvrir en grand ici » montre la rubrique dans la fenêtre, avec un retour au module.
+    await f.getByRole('button', { name: 'Ouvrir en grand ici' }).click();
+    await f.waitForSelector('h1:has-text("Sessions")');
+    await f.getByRole('button', { name: 'Retour au module « Sessions récentes »' }).click();
+    await f.waitForSelector('.module[data-type="sessions"]');
+    // « Ramener ici » ferme la fenêtre détachée, et le module revient.
+    var fermee = f.waitForEvent('close');
+    await module(p, 'sessions').getByRole('button', { name: 'Ramener ici' }).click();
+    await fermee;
+    assert.ok(await module(p, 'sessions').locator('text=claude/essai-lore').count() > 0);
+    assert.deepStrictEqual(f.erreurs, []);
+    // Une fenêtre fermée à la main libère aussi sa place.
+    attente = p.waitForEvent('popup');
+    await p.getByRole('button', { name: 'Terminer' }).click();
+    await module(p, 'fusions').getByRole('button', { name: 'Détacher' }).click();
+    f = await attente;
+    await f.waitForSelector('#horodatage:has-text("Vérifié")');
+    await p.waitForSelector('.module.detache[data-type="fusions"]');
+    await f.close({ runBeforeUnload: true });
+    await p.waitForSelector('.module[data-type="fusions"]:not(.detache)');
+    assert.deepStrictEqual(p.erreurs, []);
+    await p.context().close();
+  });
+
+  await essai('sur un téléphone : la disposition « Téléphone » d\'office, la barre d\'onglets en bas, « Plus » ouvre le menu, et une idée se note', async function () {
+    var g14 = nouveauGithub();
+    var tel = require('playwright').devices['iPhone 13'];
+    var p = await ouvrir(navigateur, adresse, g14, DEUX, tel);
+    assert.strictEqual(await titre(p), 'Téléphone');
+    assert.deepStrictEqual(await typesAffiches(p), ['decider', 'noter', 'fusions', 'sessions']);
+    assert.ok(await p.locator('#onglets').isVisible());
+    assert.ok(!(await p.locator('#menu-liens').isVisible()), 'le menu complet est rangé derrière « Plus »');
+    var barre = await p.locator('#onglets').boundingBox();
+    assert.ok(Math.abs(barre.y + barre.height - tel.viewport.height) < 2, 'la barre est collée en bas de l\'écran');
+    assert.strictEqual(await p.locator('#onglets button', { hasText: 'À décider' }).locator('.pastille').textContent(), '3');
+    assert.strictEqual(await p.getByRole('button', { name: 'Détacher' }).count(), 0, 'pas de fenêtre détachée sur un téléphone');
+    assert.ok(await p.evaluate(function () { return document.documentElement.scrollWidth; }) <= tel.viewport.width, 'pas de défilement horizontal');
+    await capture(p, '28-telephone-accueil');
+    // Lire une question en entier depuis le module, puis revenir.
+    await module(p, 'decider').locator('.ligne', { hasText: 'Quelle serrure' }).getByRole('button').click();
+    await p.waitForSelector('text=Option 3');
+    assert.strictEqual(await p.locator('#onglets button[aria-current="page"]').textContent(), 'À décider3');
+    await p.locator('#onglets').getByRole('button', { name: 'Accueil' }).click();
+    // Noter une idée depuis le module.
+    await module(p, 'noter').getByLabel('Ton idée').fill('Une idée du téléphone');
+    await module(p, 'noter').getByRole('button', { name: 'Noter l\'idée' }).click();
+    await p.waitForSelector('.succes');
+    assert.match(g14.branches.main['pilotage/idees.md'], /Une idée du téléphone/);
+    // « Plus » ouvre le menu : les dispositions et les rubriques.
+    await p.locator('#onglets').getByRole('button', { name: 'Plus' }).click();
+    assert.ok(await p.locator('#menu-liens').isVisible());
+    assert.ok(await p.evaluate(function () { return document.documentElement.scrollWidth; }) <= tel.viewport.width, 'le menu ouvert tient dans l\'écran');
+    await capture(p, '29-telephone-plus');
+    await p.locator('#menu-liens button', { hasText: 'Construction' }).click();
+    assert.strictEqual(await titre(p), 'Construction');
+    assert.ok(!(await p.locator('#menu-liens').isVisible()), 'le menu se referme après un choix');
+    assert.deepStrictEqual((await memoire(p)).active, { large: 'aujourdhui', etroit: 'construction' }, 'le téléphone garde son propre choix');
+    // Le mode modification marche aussi au doigt : « Avancer », « Reculer ».
+    await p.getByRole('button', { name: 'Modifier la disposition' }).click();
+    await p.getByRole('button', { name: 'Avancer « Fusions à relire »' }).click();
+    assert.deepStrictEqual(await typesAffiches(p), ['compteurs', 'fusions', 'sessions', 'taches']);
+    assert.ok(await p.evaluate(function () { return document.documentElement.scrollWidth; }) <= tel.viewport.width, 'le mode modification tient dans l\'écran');
+    await capture(p, '30-telephone-modification');
+    assert.deepStrictEqual(p.erreurs, []);
+    await p.context().close();
+  });
+
+  await essai('en thème sombre : l\'accueil se lit, et un module peut rester clair', async function () {
+    var g15 = nouveauGithub();
+    var p = await ouvrir(navigateur, adresse, g15, { jetonEcriture: 'ECRITURE', theme: 'sombre' });
+    assert.ok(clarte(await fond(module(p, 'decider'))) < 70);
+    await capture(p, '31-sombre-accueil');
+    await p.getByRole('button', { name: 'Modifier la disposition' }).click();
+    await p.locator('#theme-decider').selectOption('clair');
+    assert.ok(clarte(await fond(module(p, 'decider'))) > 180, 'le module passe au clair dans une page sombre');
+    var texte = await module(p, 'decider').locator('.ligne .nom').first().evaluate(function (e) { return getComputedStyle(e).color; });
+    assert.ok(clarte(texte) < 80, 'son texte passe au sombre (' + texte + ')');
+    await capture(p, '32-sombre-module-clair');
+    var tel = require('playwright').devices['iPhone 13'];
+    var p2 = await ouvrir(navigateur, adresse, nouveauGithub(), { jetonEcriture: 'ECRITURE', theme: 'sombre' }, tel);
+    await capture(p2, '33-telephone-sombre');
+    assert.deepStrictEqual(p.erreurs.concat(p2.erreurs), []);
+    await p.context().close(); await p2.context().close();
   });
 
   await navigateur.close();

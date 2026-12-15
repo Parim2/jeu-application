@@ -476,7 +476,118 @@
     return 'il y a ' + Math.round(h / 24) + ' j';
   }
 
+  // ---------- Les modules et les dispositions (partie 5 du cahier des charges) ----------
+  // Une disposition est une liste ordonnée de modules. Chaque module a une largeur, une hauteur et un thème.
+  // Les dispositions sont gardées dans ce navigateur seulement (décision 1A de Lucas, le 15 décembre 2026).
+
+  // Le catalogue : un type par module, avec la rubrique que « Ouvrir en grand » affiche.
+  var MODULES = [
+    { type: 'compteurs', nom: 'Compteurs', page: '' },
+    { type: 'decider', nom: 'À décider', page: 'decider' },
+    { type: 'sessions', nom: 'Sessions récentes', page: 'sessions' },
+    { type: 'taches', nom: 'Tâches', page: 'taches' },
+    { type: 'fusions', nom: 'Fusions à relire', page: 'fusions' },
+    { type: 'passation', nom: 'Dernière passation', page: 'passations' },
+    { type: 'noter', nom: 'Noter une idée', page: 'idees' },
+    { type: 'idees', nom: 'Idées', page: 'idees' },
+    { type: 'passations', nom: 'Passations', page: 'passations' },
+    { type: 'lecons', nom: 'Leçons', page: 'lecons' }
+  ];
+  var LARGEURS = [['tiers', 'Un tiers'], ['moitie', 'La moitié'], ['deux-tiers', 'Deux tiers'], ['pleine', 'Toute la ligne']];
+  var HAUTEURS = [['auto', 'Selon le contenu'], ['moyenne', 'Moyenne, avec défilement'], ['grande', 'Grande, avec défilement']];
+  var THEMES_MODULE = [['page', 'Comme la page'], ['clair', 'Clair'], ['sombre', 'Sombre']];
+  var LUM_DEFAUT = { clair: 50, sombre: 30 };
+
+  function moduleConnu(type) { return MODULES.filter(function (m) { return m.type === type; })[0] || null; }
+  function cles(liste) { return liste.map(function (x) { return x[0]; }); }
+
+  function nouveauModule(type, largeur, hauteur) {
+    return { type: type, largeur: largeur || 'moitie', hauteur: hauteur || 'auto', theme: 'page', lum: null };
+  }
+
+  function dispositionsParDefaut() {
+    var m = nouveauModule;
+    return {
+      v: 1,
+      active: { large: 'aujourdhui', etroit: 'telephone' },
+      liste: [
+        { id: 'aujourdhui', nom: 'Aujourd\'hui', modules: [m('compteurs', 'pleine'), m('decider', 'tiers'), m('sessions', 'deux-tiers'), m('taches', 'pleine'), m('fusions', 'moitie'), m('passation', 'moitie')] },
+        { id: 'conception', nom: 'Conception', modules: [m('decider', 'deux-tiers'), m('noter', 'tiers'), m('idees', 'moitie'), m('passation', 'moitie'), m('lecons', 'pleine')] },
+        { id: 'construction', nom: 'Construction', modules: [m('compteurs', 'pleine'), m('sessions', 'moitie'), m('fusions', 'moitie'), m('taches', 'pleine')] },
+        { id: 'revue', nom: 'Revue de la semaine', modules: [m('passations', 'moitie'), m('lecons', 'moitie'), m('taches', 'pleine'), m('idees', 'moitie'), m('fusions', 'moitie')] },
+        { id: 'telephone', nom: 'Téléphone', modules: [m('decider', 'pleine'), m('noter', 'pleine'), m('fusions', 'pleine'), m('sessions', 'pleine')] }
+      ]
+    };
+  }
+
+  // Lit les dispositions gardées. Tout ce qui est abîmé ou inconnu est écarté, et l'on retombe sur les dispositions par défaut
+  // plutôt que de casser la page : la mémoire du navigateur peut avoir été modifiée à la main, ou par une ancienne version.
+  function lireDispositions(texte) {
+    var brut;
+    try { brut = JSON.parse(texte || 'null'); } catch (e) { brut = null; }
+    if (!brut || typeof brut !== 'object' || !Array.isArray(brut.liste)) return dispositionsParDefaut();
+    var ids = {};
+    var liste = brut.liste.map(function (d) {
+      if (!d || typeof d !== 'object' || typeof d.id !== 'string' || !/^[a-z0-9-]{1,40}$/.test(d.id) || ids[d.id]) return null;
+      var nom = typeof d.nom === 'string' ? d.nom.replace(/\s+/g, ' ').trim().slice(0, 60) : '';
+      if (!nom) return null;
+      ids[d.id] = true;
+      var vus = {};
+      var modules = (Array.isArray(d.modules) ? d.modules : []).map(function (x) {
+        if (!x || typeof x !== 'object' || !moduleConnu(x.type) || vus[x.type]) return null;
+        vus[x.type] = true;
+        var lum = Number(x.lum);
+        var r = nouveauModule(x.type,
+          cles(LARGEURS).indexOf(x.largeur) >= 0 ? x.largeur : 'moitie',
+          cles(HAUTEURS).indexOf(x.hauteur) >= 0 ? x.hauteur : 'auto');
+        r.theme = cles(THEMES_MODULE).indexOf(x.theme) >= 0 ? x.theme : 'page';
+        r.lum = r.theme !== 'page' && x.lum !== null && x.lum !== undefined && isFinite(lum) && lum >= 0 && lum <= 100 ? lum : null;
+        return r;
+      }).filter(Boolean);
+      return { id: d.id, nom: nom, modules: modules };
+    }).filter(Boolean);
+    if (!liste.length) return dispositionsParDefaut();
+    var active = brut.active && typeof brut.active === 'object' ? brut.active : {};
+    var choisir = function (id, prefere) {
+      if (ids[id]) return id;
+      return ids[prefere] ? prefere : liste[0].id;
+    };
+    return { v: 1, active: { large: choisir(active.large, 'aujourdhui'), etroit: choisir(active.etroit, 'telephone') }, liste: liste };
+  }
+
+  // Rend une nouvelle liste où l'élément « de » est passé à la place « vers ». La liste reçue ne change pas.
+  function deplacer(liste, de, vers) {
+    var r = liste.slice();
+    if (de < 0 || de >= r.length) return r;
+    vers = Math.max(0, Math.min(r.length - 1, vers));
+    var x = r.splice(de, 1)[0];
+    r.splice(vers, 0, x);
+    return r;
+  }
+
+  // Un identifiant libre pour une nouvelle disposition, tiré de son nom.
+  function idDisposition(nom, pris) {
+    var base = nomDeFichier(nom).slice(0, 30).replace(/-+$/, '') || 'disposition';
+    return nomLibre(base, pris);
+  }
+
+  // Les couleurs des surfaces d'un thème, à partir d'un seul niveau de luminosité (0 à 100).
+  // L'écart entre le fond, les creux et les cartes reste constant : le contraste ne dépend pas du niveau.
+  function surfaces(theme, niveau) {
+    var gris = function (l, sat) { return 'hsl(222 ' + sat + '% ' + Math.max(0, Math.min(100, l)).toFixed(1) + '%)'; };
+    var c;
+    if (theme === 'sombre') {
+      c = 6 + niveau * 0.16;
+      return { '--carte': gris(c, 16), '--fond': gris(c - 5, 18), '--creux': gris(c - 5, 18), '--trait': gris(c + 9, 14), '--trait-fort': gris(c + 17, 12) };
+    }
+    c = 78 + niveau * 0.22;
+    return { '--carte': gris(c, 18), '--fond': gris(c - 14, 16), '--creux': gris(c - 9, 16), '--trait': gris(c - 28, 12), '--trait-fort': gris(c - 40, 10) };
+  }
+
   var api = {
+    MODULES: MODULES, LARGEURS: LARGEURS, HAUTEURS: HAUTEURS, THEMES_MODULE: THEMES_MODULE, LUM_DEFAUT: LUM_DEFAUT,
+    moduleConnu: moduleConnu, nouveauModule: nouveauModule, dispositionsParDefaut: dispositionsParDefaut, lireDispositions: lireDispositions,
+    deplacer: deplacer, idDisposition: idDisposition, surfaces: surfaces,
     nomEtat: nomEtat, texteSimple: texteSimple, lireTableau: lireTableau, lireTaches: lireTaches, lireProfils: lireProfils,
     lireLancements: lireLancements, dernierLancement: dernierLancement, sections: sections, lireDecision: lireDecision, ilYA: ilYA,
     ecrireReponse: ecrireReponse, changerEtatTache: changerEtatTache, lireIdees: lireIdees, ajouterIdee: ajouterIdee,
