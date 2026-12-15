@@ -219,4 +219,95 @@ test('le dernier lancement d\'une tâche est le plus bas dans le fichier', funct
   assert.strictEqual(P.dernierLancement(l, 'Huiler', true).demande, 'd4');
 });
 
+// ---------- Fiches de tâche ----------
+
+test('le nom d\'une fiche : minuscules, sans accent ni espace, 60 caractères au plus', function () {
+  assert.strictEqual(P.nomFiche('Peindre la porte'), 'peindre-la-porte');
+  assert.strictEqual(P.nomFiche('Écrire l\'œuvre du « Grand Chêne » : 3 étagères'), 'ecrire-l-oeuvre-du-grand-chene-3-etageres');
+  assert.strictEqual(P.nomFiche('Créer le dépôt `jeu-test` à partir de `kit/`'), 'creer-le-depot-jeu-test-a-partir-de-kit');
+  var long = P.nomFiche('Application, version 9 : décrire une très longue tâche avant de la lancer (texte, images, fichiers)');
+  assert.ok(long.length <= 60, long);
+  assert.strictEqual(long, 'application-version-9-decrire-une-tres-longue-tache-avant');
+  assert.strictEqual(P.nomFiche('!!!'), 'tache');
+  assert.strictEqual(P.nomFiche('Con'), 'con-tache', 'un nom que Windows refuse');
+});
+
+test('deux tâches qui donnent le même nom de fiche ne se mélangent pas', function () {
+  assert.strictEqual(P.nomFiche('Peindre la porte !', ['peindre-la-porte']), 'peindre-la-porte-2');
+  assert.strictEqual(P.nomFiche('Peindre la porte ?', ['peindre-la-porte', 'peindre-la-porte-2']), 'peindre-la-porte-3');
+});
+
+test('le nom d\'une pièce jointe garde son extension, en minuscules', function () {
+  assert.strictEqual(P.nomPiece('Photo de la Porte (1).JPG'), 'photo-de-la-porte-1.jpg');
+  assert.strictEqual(P.nomPiece('plan.pdf', ['plan.pdf']), 'plan-2.pdf');
+  assert.strictEqual(P.nomPiece('archive.tar.gz'), 'archive-tar.gz');
+  assert.strictEqual(P.nomPiece('sans extension'), 'sans-extension');
+  assert.strictEqual(P.nomPiece('été.docx'), 'ete.docx');
+  assert.strictEqual(P.nomPiece('.pdf'), 'piece.pdf');
+  assert.strictEqual(P.nomPiece('nul.txt'), 'nul-piece.txt');
+});
+
+test('une fiche se crée, se lit, et garde le texte de Lucas tel quel', function () {
+  var md = P.ecrireFiche(null, { tache: 'Peindre la porte', texte: 'En rouge.\n# pas un titre\n- une puce', dossier: 'pilotage/fiches/peindre-la-porte' });
+  assert.strictEqual(md, '# Fiche : Peindre la porte\n\n- Tâche : Peindre la porte\n\n' +
+    'Écrite par Lucas depuis l\'application de pilotage. Ses pièces jointes sont dans le dossier `pilotage/fiches/peindre-la-porte/`.\n\n' +
+    '## Précisions de Lucas\n\nEn rouge.\n\\# pas un titre\n- une puce\n');
+  assert.deepStrictEqual(P.lireFiche(md), { tache: 'Peindre la porte', texte: 'En rouge.\n# pas un titre\n- une puce' });
+  var vide = P.ecrireFiche(null, { tache: 'Huiler : la charnière', texte: '', dossier: 'pilotage/fiches/huiler-la-charniere' });
+  assert.ok(vide.indexOf('## Précisions de Lucas\n\n(vide)\n') > 0);
+  assert.deepStrictEqual(P.lireFiche(vide), { tache: 'Huiler : la charnière', texte: '' });
+});
+
+test('changer le texte ou le nom d\'une fiche ne touche pas au reste', function () {
+  var md = P.ecrireFiche(null, { tache: 'A', texte: 'Un', dossier: 'pilotage/fiches/a' }).replace('## Précisions', 'Une ligne ajoutée à la main.\n\n## Précisions') + '\n## Autre\n\nGardé.\n';
+  var md2 = P.ecrireFiche(md, { tache: 'A', texte: 'Deux', dossier: 'pilotage/fiches/a' });
+  assert.ok(md2.indexOf('Une ligne ajoutée à la main.') > 0 && md2.indexOf('## Autre\n\nGardé.') > 0);
+  assert.strictEqual(P.lireFiche(md2).texte, 'Deux');
+  var md3 = P.ecrireFiche(md2, { tache: 'B', texte: null, dossier: 'pilotage/fiches/a' });
+  assert.deepStrictEqual(P.lireFiche(md3), { tache: 'B', texte: 'Deux' });
+  assert.ok(/^# Fiche : B\n/.test(md3));
+  assert.ok(md3.indexOf('`pilotage/fiches/a/`') > 0, 'le dossier ne change pas');
+  assert.throws(function () { P.ecrireFiche('# X\n\nSans ligne.\n', { tache: 'A', texte: '' }); }, function (e) { return e.code === 'introuvable'; });
+});
+
+var TACHES_FICHE = ['# Tâches', '', '| Tâche | État | Qui | Produit | Preuve |', '|---|---|---|---|---|',
+  '| Peindre la porte | a_faire | | La `porte` | |',
+  '| Huiler | en_cours | Lucas | | |', ''].join('\n');
+
+test('le nom et le produit d\'une tâche se lisent tels qu\'écrits, puis se changent sans toucher au reste', function () {
+  var avant = P.lireLigneTache(TACHES_FICHE, 'Peindre la porte');
+  assert.deepStrictEqual(avant, { tache: 'Peindre la porte', produit: 'La `porte`' });
+  var md = P.modifierLigneTache(TACHES_FICHE, 'Peindre la porte', avant, { tache: 'Peindre la porte en rouge', produit: 'La `porte` rouge' });
+  var a = TACHES_FICHE.split('\n'), b = md.split('\n');
+  assert.deepStrictEqual(b.filter(function (l, i) { return l !== a[i]; }), ['| Peindre la porte en rouge | a_faire | | La `porte` rouge | |']);
+  var vide = P.modifierLigneTache(TACHES_FICHE, 'Peindre la porte', avant, { tache: 'Peindre la porte', produit: '' });
+  assert.ok(vide.indexOf('| Peindre la porte | a_faire | | | |') > 0);
+});
+
+test('modifier une tâche : refus d\'un nom vide, d\'un « | », d\'un doublon, ou d\'une ligne changée entre-temps', function () {
+  var avant = P.lireLigneTache(TACHES_FICHE, 'Peindre la porte');
+  var code = function (nouveau, attendu) {
+    try { P.modifierLigneTache(TACHES_FICHE, 'Peindre la porte', attendu || avant, nouveau); } catch (e) { return e.code; }
+    return 'aucune erreur';
+  };
+  assert.strictEqual(code({ tache: '  ', produit: '' }), 'vide');
+  assert.strictEqual(code({ tache: 'A | B', produit: '' }), 'invalide');
+  assert.strictEqual(code({ tache: 'A', produit: 'x\ny' }), 'invalide');
+  assert.strictEqual(code({ tache: 'Huiler', produit: '' }), 'doublon');
+  assert.strictEqual(code({ tache: 'A', produit: '' }, { tache: 'Peindre la porte', produit: 'La porte' }), 'change');
+  assert.throws(function () { P.lireLigneTache(TACHES_FICHE, 'Inconnue'); }, function (e) { return e.code === 'introuvable'; });
+});
+
+test('le codage en base 64 d\'un fichier binaire garde chaque octet', function () {
+  var octets = new Uint8Array(20000);
+  for (var i = 0; i < octets.length; i++) octets[i] = (i * 37) % 256;
+  assert.strictEqual(P.octetsVersBase64(octets), Buffer.from(octets).toString('base64'));
+});
+
+test('les tailles en français', function () {
+  assert.strictEqual(P.tailleLisible(512), '512 o');
+  assert.strictEqual(P.tailleLisible(2048), '2 ko');
+  assert.strictEqual(P.tailleLisible(5 * 1024 * 1024), '5,0 Mo');
+});
+
 console.log('\n' + reussis + ' tests réussis.');

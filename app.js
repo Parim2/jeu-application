@@ -1,6 +1,6 @@
 // Atelier : application de pilotage.
 // Elle lit le dépôt de pilotage sur GitHub. Avec un jeton d'écriture, elle y écrit aussi :
-// réponses aux questions, idées, états des tâches, fusions acceptées par Lucas.
+// réponses aux questions, idées, états des tâches, fiches de tâche, fusions acceptées par Lucas.
 // Elle lance aussi une session Claude pour une tâche, par le programme GitHub « Lancer une session ».
 
 (function () {
@@ -38,6 +38,22 @@
   var lancementsDemandes = {};     // nom de tâche -> { demande, a }
   var ATTENTE_LANCEMENT = 5 * 60 * 1000;
   var PROGRAMME = 'lancer-session.yml';
+
+  // Fiches de tâche : pilotage/fiches/<nom>.md, et ses pièces jointes dans pilotage/fiches/<nom>/.
+  // Décisions de Lucas du 15 décembre 2026 : écrites sur la branche principale, 5 Mo au plus par pièce jointe,
+  // les photos réduites à 2 576 px (la plus grande taille que Claude voit) et converties en JPEG.
+  var DOSSIER_FICHES = 'pilotage/fiches';
+  var TAILLE_MAX = 5 * 1024 * 1024;
+  var COTE_MAX = 2576;
+  var IMAGES_LUES = ['image/png', 'image/jpeg', 'image/gif', 'image/webp'];   // les formats d'image que Claude lit
+  var ficheOuverte = null;         // nom de la tâche dont la fiche est affichée
+  var brouillonsFiches = {};       // nom de tâche -> { texte, nom, produit } en cours de saisie
+  var retraitOuvert = null;        // chemin de la pièce jointe dont on confirme le retrait
+  var progression = '';            // « Envoi 2 sur 3… » pendant l'envoi des pièces jointes
+  // Une empreinte (sha) désigne toujours le même contenu : ce qui est lu une fois est gardé.
+  var arbres = {};                 // empreinte du dossier des fiches -> sa liste de fichiers
+  var textesFiches = {};           // empreinte d'une fiche -> son texte
+  var apercus = {};                // empreinte d'une image -> promesse de son adresse locale (blob:)
 
   var RUBRIQUES = [
     ['aujourdhui', 'Aujourd\'hui'], ['taches', 'Tâches'], ['decider', 'À décider'], ['idees', 'Idées'],
@@ -414,6 +430,334 @@
     window.open(adresse, '_blank', 'noopener,popup,width=1200,height=900');
   }
 
+  // ---------- La fiche d'une tâche ----------
+
+  function ficheDe(tache) { return donnees ? donnees.fiches.filter(function (f) { return f.tache === tache; })[0] : null; }
+  function dejaLancee(t) { return !!lancementsDemandes[t.tache] || donnees.lancements.some(function (l) { return l.tache === t.tache; }); }
+
+  function brouillonFiche(t) {
+    if (!brouillonsFiches[t.tache]) {
+      var f = ficheDe(t.tache), ligne = { tache: t.tache, produit: t.produit || '' };
+      try { ligne = P.lireLigneTache(donnees.tachesMd, t.tache); } catch (e) { /* tâche en double : le formulaire le dira */ }
+      brouillonsFiches[t.tache] = { texte: f ? f.texte : '', nom: ligne.tache, produit: ligne.produit, ligne: ligne };
+    }
+    return brouillonsFiches[t.tache];
+  }
+
+  // Écrit plusieurs fichiers en un seul enregistrement sur la branche principale, par les appels « Git » de GitHub :
+  // un arbre (la liste des fichiers changés), un enregistrement, puis la branche avancée sur cet enregistrement.
+  // GitHub refuse d'avancer la branche si elle a bougé entre-temps : on recommence alors une fois, en relisant tout.
+  // preparer(lire) reçoit une fonction qui lit un fichier à cette version, et rend la liste { chemin, contenu }.
+  function enregistrerPlusieurs(preparer, message) {
+    function essai(n) {
+      var base, fichiers;
+      return ecrire('GET', racineApi() + '/git/ref/heads/' + BRANCHE_PRINCIPALE).then(function (r) {
+        base = r.object.sha;
+        return ecrire('GET', racineApi() + '/git/commits/' + base);
+      }).then(function (c) {
+        var lire = function (chemin) {
+          return ecrire('GET', cheminFichier(chemin) + '?ref=' + base, null, true).then(function (f) { return f ? P.depuisBase64(f.content) : null; });
+        };
+        return Promise.resolve(preparer(lire)).then(function (liste) {
+          fichiers = liste;
+          return ecrire('POST', racineApi() + '/git/trees', { base_tree: c.tree.sha,
+            tree: liste.map(function (f) { return { path: f.chemin, mode: '100644', type: 'blob', content: f.contenu }; }) });
+        });
+      }).then(function (arbre) {
+        return ecrire('POST', racineApi() + '/git/commits', { message: message, tree: arbre.sha, parents: [base] });
+      }).then(function (enregistrement) {
+        return ecrire('PATCH', racineApi() + '/git/refs/heads/' + BRANCHE_PRINCIPALE, { sha: enregistrement.sha, force: false }).catch(function (e) {
+          if (e.status === 422 || e.status === 409) e.code = 'bouge';
+          throw e;
+        });
+      }).then(function () { return fichiers; }, function (e) {
+        if (n === 0 && e.code === 'bouge') return essai(1);
+        if (e.code === 'bouge') e.message = 'La branche principale a bougé pendant l\'enregistrement : rien n\'a été écrit. Réessaie.';
+        throw e;
+      });
+    }
+    return essai(0);
+  }
+
+  // Crée la fiche si elle n'existe pas encore, pour qu'une session la trouve avant ses pièces jointes.
+  // Rend la fiche (celle déjà là, ou la nouvelle).
+  function assurerFiche(t, texte) {
+    var f = ficheDe(t.tache);
+    var nom = f ? f.nom : P.nomFiche(t.tache, donnees.nomsFiches);
+    var chemin = DOSSIER_FICHES + '/' + nom + '.md';
+    var dossierPieces = DOSSIER_FICHES + '/' + nom;
+    if (f && texte === null) return Promise.resolve(f);
+    return modifierFichier(chemin, BRANCHE_PRINCIPALE, function (md) {
+      if (!f && md !== null) throw erreurCode('Une fiche « ' + chemin + ' » est apparue sur GitHub entre-temps.', 'change');
+      if (f && (md === null || P.lireFiche(md).tache !== t.tache)) throw erreurCode('La fiche a changé sur GitHub.', 'change');
+      return P.ecrireFiche(md, { tache: t.tache, texte: texte === null ? '' : texte, dossier: dossierPieces });
+    }, (f ? 'Fiche de la tâche « ' : 'Nouvelle fiche pour la tâche « ') + t.tache + ' » (depuis l\'application)', f ? f.sha : null).then(function (r) {
+      var lu = P.lireFiche(r.contenu);
+      var nouvelle = { nom: nom, chemin: chemin, dossier: dossierPieces, sha: r.sha, tache: lu.tache, texte: lu.texte, pieces: f ? f.pieces : [] };
+      donnees.fiches = donnees.fiches.filter(function (x) { return x !== f; }).concat([nouvelle]);
+      if (donnees.nomsFiches.indexOf(nom) < 0) donnees.nomsFiches.push(nom);
+      textesFiches[r.sha] = Promise.resolve(r.contenu);
+      return nouvelle;
+    });
+  }
+
+  function apresLancementFiche(t) {
+    return dejaLancee(t) ? ' Une session déjà lancée a lu la fiche à son démarrage : dis-lui ce qui a changé, dans sa conversation.' : '';
+  }
+
+  function enregistrerTexteFiche(t) {
+    var cle = 'fiche-texte';
+    var b = brouillonFiche(t);
+    envois[cle] = true; delete retours[cle]; afficher();
+    assurerFiche(t, b.texte).then(function (f) {
+      b.texte = f.texte;
+      retour(cle, 'Fiche enregistrée dans ' + f.chemin + ', sur la branche principale.' + apresLancementFiche(t), 'ok');
+    }).catch(function (e) {
+      retour(cle, e.code === 'change'
+        ? 'La fiche a changé sur GitHub depuis que tu l\'as ouverte : rien n\'a été écrit. Ton texte est gardé ; « Reprendre la version de GitHub » le remplace par celle-ci.'
+        : (e.message || 'L\'écriture a échoué.') + ' Ton texte est gardé.', 'erreur');
+    }).then(function () {
+      delete envois[cle];
+      afficher();
+      charger(true);
+    });
+  }
+
+  function lireOctets(blob) {
+    if (blob.arrayBuffer) return blob.arrayBuffer().then(function (a) { return new Uint8Array(a); });
+    return new Promise(function (ok, ko) {
+      var l = new FileReader();
+      l.onload = function () { ok(new Uint8Array(l.result)); };
+      l.onerror = function () { ko(l.error); };
+      l.readAsArrayBuffer(blob);
+    });
+  }
+
+  function ouvrirImage(blob) {
+    return new Promise(function (ok, ko) {
+      var adresse = URL.createObjectURL(blob);
+      var img = new Image();
+      img.onload = function () { URL.revokeObjectURL(adresse); ok(img); };
+      img.onerror = function () { URL.revokeObjectURL(adresse); ko(new Error('illisible')); };
+      img.src = adresse;
+    });
+  }
+
+  function dessiner(img, largeur, hauteur, fondBlanc) {
+    var c = document.createElement('canvas');
+    c.width = largeur; c.height = hauteur;
+    var ctx = c.getContext('2d');
+    if (fondBlanc) { ctx.fillStyle = '#ffffff'; ctx.fillRect(0, 0, largeur, hauteur); }
+    ctx.drawImage(img, 0, 0, largeur, hauteur);
+    return c;
+  }
+
+  function versBlob(canvas, type) {
+    return new Promise(function (ok, ko) {
+      canvas.toBlob(function (b) { if (b) ok(b); else ko(new Error('conversion impossible')); }, type, 0.85);
+    });
+  }
+
+  // Prépare une pièce jointe : ses octets, son nom, et ce qui lui a été fait.
+  // Une photo trop grande, ou dans un format que Claude ne lit pas (comme le HEIC d'un iPhone), est réduite à 2 576 px
+  // et convertie en JPEG. Une capture d'écran en PNG reste en PNG. La conversion retire aussi la position GPS de la photo.
+  function preparerPiece(fichier) {
+    var type = String(fichier.type || '').toLowerCase();
+    var tel = function (note) { return lireOctets(fichier).then(function (o) { return { octets: o, nom: fichier.name, note: note || '' }; }); };
+    if (!/^image\//.test(type) || type === 'image/gif' || type === 'image/svg+xml') {
+      if (fichier.size > TAILLE_MAX) return Promise.resolve({ trop: fichier.size, nom: fichier.name });
+      return tel();
+    }
+    return ouvrirImage(fichier).then(function (img) {
+      var l = img.naturalWidth, hh = img.naturalHeight, grand = Math.max(l, hh);
+      if (grand <= COTE_MAX && IMAGES_LUES.indexOf(type) >= 0 && fichier.size <= TAILLE_MAX) return tel();
+      var k = Math.min(1, COTE_MAX / grand);
+      var nl = Math.max(1, Math.round(l * k)), nh = Math.max(1, Math.round(hh * k));
+      var png = type === 'image/png';
+      var base = String(fichier.name || 'photo').replace(/\.[A-Za-z0-9]{1,8}$/, '');
+      return versBlob(dessiner(img, nl, nh, !png), png ? 'image/png' : 'image/jpeg').then(function (b) {
+        // Un PNG encore trop lourd (une photo enregistrée en PNG) passe en JPEG.
+        if (png && b.size > TAILLE_MAX) { png = false; return versBlob(dessiner(img, nl, nh, true), 'image/jpeg'); }
+        return b;
+      }).then(function (b) {
+        if (b.size > TAILLE_MAX) return { trop: b.size, nom: fichier.name };
+        return lireOctets(b).then(function (o) {
+          return { octets: o, nom: base + (png ? '.png' : '.jpg'), note: (k < 1 ? 'réduite à ' + nl + ' × ' + nh + ' px' : 'convertie') + (png ? '' : ', en JPEG') };
+        });
+      });
+    }, function () {
+      // Ce navigateur ne sait pas ouvrir ce format : la pièce part telle quelle, si elle n'est pas trop lourde.
+      if (fichier.size > TAILLE_MAX) return { trop: fichier.size, nom: fichier.name };
+      return tel('envoyée telle quelle : ce navigateur ne sait pas ouvrir ce format');
+    });
+  }
+
+  function messageTrop(nom, taille) {
+    return '« ' + nom + ' » pèse ' + P.tailleLisible(taille) + ' : la limite est de ' + P.tailleLisible(TAILLE_MAX) + ' par pièce jointe. ' +
+      'Garde-le sur ton ordinateur et écris dans le texte de la fiche où il se trouve : une session ouverte sur le PC pourra le lire.';
+  }
+
+  // Ajoute des pièces jointes, une par une : chacune est un enregistrement sur la branche principale.
+  function ajouterPieces(t, liste) {
+    var cle = 'fiche-pieces';
+    var fichiers = Array.prototype.slice.call(liste || []);
+    if (!fichiers.length || envois[cle]) return;
+    var faites = [], refus = [];
+    envois[cle] = true; delete retours[cle]; progression = 'Préparation…'; afficher();
+    var suite = assurerFiche(t, null);
+    fichiers.forEach(function (fichier, n) {
+      suite = suite.then(function (f) {
+        progression = 'Envoi ' + (n + 1) + ' sur ' + fichiers.length + ' : ' + fichier.name + '…';
+        afficher();
+        return preparerPiece(fichier).then(function (p) {
+          if (p.trop) { refus.push(messageTrop(p.nom, p.trop)); return; }
+          var nom = P.nomPiece(p.nom, f.pieces.map(function (x) { return x.nom; }));
+          var chemin = f.dossier + '/' + nom;
+          return ecrire('PUT', cheminFichier(chemin), {
+            message: 'Pièce jointe « ' + nom + ' » pour la tâche « ' + t.tache + ' » (depuis l\'application)',
+            content: P.octetsVersBase64(p.octets), branch: BRANCHE_PRINCIPALE
+          }).then(function (r) {
+            f.pieces.push({ nom: nom, chemin: chemin, sha: r && r.content ? r.content.sha : '', taille: p.octets.length });
+            faites.push(nom + (p.note ? ' (' + p.note + ')' : ''));
+          });
+        }).catch(function (e) {
+          refus.push('« ' + fichier.name + ' » : ' + (e.status === 422 ? 'un fichier de ce nom est apparu sur GitHub entre-temps. Réessaie.' : (e.message || 'l\'envoi a échoué.')));
+        }).then(function () { return f; });
+      });
+    });
+    suite.catch(function (e) {
+      refus.push(e.code === 'change' ? 'La fiche a changé sur GitHub entre-temps : rien n\'a été envoyé. Réessaie après la relecture.' : (e.message || 'La fiche n\'a pas pu être créée.'));
+    }).then(function () {
+      var texte = (faites.length ? 'Ajoutée' + (faites.length > 1 ? 's' : '') + ' sur la branche principale : ' + faites.join(', ') + '.' + apresLancementFiche(t) : '') +
+        (refus.length ? (faites.length ? ' ' : '') + refus.join(' ') : '');
+      retour(cle, texte, refus.length ? 'erreur' : 'ok');
+      delete envois[cle]; progression = '';
+      afficher();
+      charger(true);
+    });
+  }
+
+  // Retire une pièce jointe : le fichier est supprimé de la branche principale. Git garde l'ancienne version dans l'historique.
+  function retirerPiece(t, piece) {
+    var cle = 'fiche-pieces';
+    envois[cle] = true; delete retours[cle]; afficher();
+    ecrire('DELETE', cheminFichier(piece.chemin), {
+      message: 'Pièce jointe « ' + piece.nom + ' » retirée de la tâche « ' + t.tache + ' » (depuis l\'application)', sha: piece.sha, branch: BRANCHE_PRINCIPALE
+    }).then(function () {
+      var f = ficheDe(t.tache);
+      if (f) f.pieces = f.pieces.filter(function (x) { return x.chemin !== piece.chemin; });
+      retour(cle, '« ' + piece.nom + ' » est retirée. L\'historique du dépôt garde son ancienne version.' + apresLancementFiche(t), 'ok');
+    }).catch(function (e) {
+      var texte = e.message || 'Le retrait a échoué.';
+      if (e.status === 409 || e.status === 422) texte = '« ' + piece.nom + ' » a changé sur GitHub entre-temps : rien n\'a été retiré. La fiche va être relue.';
+      else if (e.status === 404) texte = '« ' + piece.nom + ' » n\'est plus sur GitHub : elle a déjà été retirée.';
+      retour(cle, texte, 'erreur');
+    }).then(function () {
+      delete envois[cle]; retraitOuvert = null;
+      afficher();
+      charger(true);
+    });
+  }
+
+  // Change le nom et le « Produit » d'une tâche. Le nom ne change que si la tâche n'a jamais été lancée :
+  // pilotage/lancements.md la désigne par son nom, et le renommer couperait ce lien.
+  // Si la tâche a une fiche, sa ligne « Tâche » suit, dans le même enregistrement.
+  function enregistrerTache(t) {
+    var cle = 'fiche-tache';
+    var b = brouillonFiche(t);
+    var nouveau = { tache: b.nom.trim(), produit: b.produit.trim() };
+    var renomme = nouveau.tache !== b.ligne.tache;
+    if (!renomme && nouveau.produit === b.ligne.produit) { retour(cle, 'Rien n\'a changé.', 'erreur'); afficher(); return; }
+    if (renomme && dejaLancee(t)) { retour(cle, 'Cette tâche a déjà été lancée : son nom ne change plus. Le produit, oui.', 'erreur'); afficher(); return; }
+    var nomFinal = P.texteSimple(nouveau.tache);
+    var f = renomme ? ficheDe(t.tache) : null;
+    var message = 'Tâche « ' + t.tache + ' » ' + (renomme ? 'renommée « ' + nomFinal + ' »' : ': produit changé') + ' (depuis l\'application)';
+    var transformer = function (md) {
+      if (md === null) throw erreurCode('Le fichier pilotage/taches.md est introuvable.', 'absent');
+      return P.modifierLigneTache(md, t.tache, b.ligne, nouveau);
+    };
+    envois[cle] = true; delete retours[cle]; afficher();
+    var ecriture = f
+      ? enregistrerPlusieurs(function (lire) {
+        return Promise.all([lire('pilotage/taches.md'), lire(f.chemin)]).then(function (c) {
+          if (c[1] === null || P.lireFiche(c[1]).tache !== t.tache) throw erreurCode('La fiche a changé sur GitHub.', 'change');
+          return [{ chemin: 'pilotage/taches.md', contenu: transformer(c[0]) },
+            { chemin: f.chemin, contenu: P.ecrireFiche(c[1], { tache: nomFinal, texte: null, dossier: f.dossier }) }];
+        });
+      }, message).then(function (liste) { return { contenu: liste[0].contenu }; })
+      : modifierFichier('pilotage/taches.md', BRANCHE_PRINCIPALE, transformer, message);
+    ecriture.then(function (r) {
+      donnees.taches = P.lireTaches(r.contenu);
+      donnees.tachesMd = r.contenu;
+      if (f) f.tache = nomFinal;
+      delete brouillonsFiches[t.tache];
+      if (renomme) {
+        brouillonsFiches[nomFinal] = { texte: b.texte, nom: nouveau.tache, produit: nouveau.produit, ligne: nouveau };
+        ficheOuverte = nomFinal;
+      } else {
+        b.ligne = nouveau;
+        brouillonsFiches[t.tache] = b;
+      }
+      retour(cle, renomme ? 'La tâche s\'appelle maintenant « ' + nomFinal + ' »' + (f ? ', et sa fiche a suivi.' : '.') : 'Le produit est enregistré.', 'ok');
+    }).catch(function (e) {
+      retour(cle, e.code === 'change' ? 'La tâche ou sa fiche a changé sur GitHub depuis l\'affichage : rien n\'a été écrit. Elle va être relue.' : (e.message || 'L\'écriture a échoué.'), 'erreur');
+      if (e.code === 'change') delete brouillonsFiches[t.tache];
+    }).then(function () {
+      delete envois[cle];
+      afficher();
+      charger(true);
+    });
+  }
+
+  // Lit le dossier des fiches en un appel : la liste de tous ses fichiers, avec leur empreinte et leur taille.
+  function chargerFiches(listePilotage) {
+    var dossierFiches = (listePilotage || []).filter(function (f) { return f.type === 'dir' && f.name === 'fiches'; })[0];
+    if (!dossierFiches) return Promise.resolve({ fiches: [], noms: [] });
+    if (!arbres[dossierFiches.sha]) {
+      arbres[dossierFiches.sha] = appel(racineApi() + '/git/trees/' + dossierFiches.sha + '?recursive=1', false).then(function (r) {
+        return r && r.tree ? r.tree : [];
+      }, function (e) { delete arbres[dossierFiches.sha]; throw e; });
+    }
+    return arbres[dossierFiches.sha].then(function (entrees) {
+      var fiches = [], pieces = {}, noms = [];
+      entrees.forEach(function (e) {
+        var morceaux = e.path.split('/');
+        if (morceaux.length === 1 && e.type === 'tree') noms.push(e.path);
+        else if (morceaux.length === 1 && e.type === 'blob' && /\.md$/.test(e.path)) {
+          var nom = e.path.slice(0, -3);
+          noms.push(nom);
+          fiches.push({ nom: nom, chemin: DOSSIER_FICHES + '/' + e.path, dossier: DOSSIER_FICHES + '/' + nom, sha: e.sha });
+        } else if (morceaux.length === 2 && e.type === 'blob') {
+          (pieces[morceaux[0]] = pieces[morceaux[0]] || []).push({ nom: morceaux[1], chemin: DOSSIER_FICHES + '/' + e.path, sha: e.sha, taille: e.size || 0 });
+        }
+      });
+      return Promise.all(fiches.map(function (f) {
+        if (!textesFiches[f.sha]) {
+          textesFiches[f.sha] = fichier(f.chemin, BRANCHE_PRINCIPALE).then(null, function (e) { delete textesFiches[f.sha]; throw e; });
+        }
+        return textesFiches[f.sha].then(function (md) {
+          var lu = P.lireFiche(md || '');
+          f.tache = lu.tache; f.texte = lu.texte;
+          f.pieces = (pieces[f.nom] || []).sort(function (x, y) { return x.nom < y.nom ? -1 : 1; });
+        });
+      })).then(function () {
+        return { fiches: fiches.filter(function (f) { return f.tache; }), noms: noms.filter(function (n, i) { return noms.indexOf(n) === i; }) };
+      });
+    });
+  }
+
+  // L'aperçu d'une image du dépôt privé : lu avec le jeton, puis montré par une adresse locale au navigateur.
+  function apercu(piece) {
+    var img = h('img', { classe: 'apercu', alt: '' });
+    if (!apercus[piece.sha]) {
+      apercus[piece.sha] = fetch('https://api.github.com' + cheminContenu(piece.chemin, BRANCHE_PRINCIPALE), {
+        headers: { 'Accept': 'application/vnd.github.raw+json', 'Authorization': 'Bearer ' + jetonLecture(), 'X-GitHub-Api-Version': '2022-11-28' }
+      }).then(function (r) { return r.ok ? r.blob() : null; }).then(function (b) { return b ? URL.createObjectURL(b) : ''; }, function () { delete apercus[piece.sha]; return ''; });
+    }
+    apercus[piece.sha].then(function (adresse) { if (adresse) img.src = adresse; else img.classList.add('absent'); });
+    return img;
+  }
+
   // ---------- Chargement ----------
 
   // Résume l'état du dépôt en une ligne : la tête de chaque branche et chaque fusion ouverte.
@@ -430,7 +774,7 @@
     enCours = true;
     if (!silencieux) { erreur = ''; afficher(); }
 
-    var d = { taches: [], decisions: [], idees: [], sessions: [], fusions: [], passations: [], lecons: [], profils: [], lancements: [], derniere: null, a: Date.now() };
+    var d = { taches: [], tachesMd: '', decisions: [], idees: [], sessions: [], fusions: [], passations: [], lecons: [], profils: [], lancements: [], fiches: [], nomsFiches: [], derniere: null, a: Date.now() };
     var decisions = {}, passations = {}, contenus = {};
 
     function parBranche(b) {
@@ -472,12 +816,14 @@
       dossier('pilotage/lecons', BRANCHE_PRINCIPALE),
       fichier('pilotage/idees.md', BRANCHE_PRINCIPALE),
       fichier('pilotage/profils.md', BRANCHE_PRINCIPALE),
-      fichier('pilotage/lancements.md', BRANCHE_PRINCIPALE)
+      fichier('pilotage/lancements.md', BRANCHE_PRINCIPALE),
+      dossier('pilotage', BRANCHE_PRINCIPALE)
     ]).then(function (r) {
       if (r[0] === null) throw new Error('Dépôt introuvable. Vérifie son nom et les droits du jeton dans les réglages.');
       var branches = r[0].map(function (b) { return b.name; });
       d.empreinte = empreinteDe(r[0], r[2]);
-      d.taches = P.lireTaches(r[1] || '');
+      d.tachesMd = r[1] || '';
+      d.taches = P.lireTaches(d.tachesMd);
       d.fusions = (r[2] || []).map(function (p) {
         var depot = (reglages.proprietaire + '/' + reglages.depot).toLowerCase();
         return {
@@ -495,10 +841,13 @@
         if (d.lancements.some(function (l) { return l.demande === x.demande; })) delete lancementsDemandes[tache];
       });
       d.lecons = notes(r[3]).map(function (f) { return { nom: f.name, url: f.html_url }; });
-      // La branche principale d'abord, puis les autres.
-      return parBranche(BRANCHE_PRINCIPALE).then(function () {
-        return Promise.all(branches.filter(function (b) { return b !== BRANCHE_PRINCIPALE; }).map(parBranche));
-      });
+      // La branche principale d'abord, puis les autres. Les fiches ne sont lues que sur la branche principale.
+      return Promise.all([
+        parBranche(BRANCHE_PRINCIPALE).then(function () {
+          return Promise.all(branches.filter(function (b) { return b !== BRANCHE_PRINCIPALE; }).map(parBranche));
+        }),
+        chargerFiches(r[7]).then(function (f) { d.fiches = f.fiches; d.nomsFiches = f.noms; })
+      ]);
     }).then(function () {
       var rang = function (x) { return x.repondue ? 2 : (x.reflexion ? 1 : 0); };
       d.decisions = Object.keys(decisions).map(function (k) { return decisions[k]; })
@@ -630,7 +979,7 @@
         h('h3', {}, e[1] + ' · ' + liste.length),
         liste.length ? liste.map(function (t) {
           return h('div', { classe: 'tache', style: glisse('t', t.tache) }, t.tache, t.qui ? h('div', { classe: 'qui' }, t.qui) : null,
-            peutEcrire() ? choixEtat(t) : null, blocLancement(t));
+            peutEcrire() ? choixEtat(t) : null, blocFiche(t), blocLancement(t));
         }) : h('p', { classe: 'vide' }, 'Rien'));
     }));
   }
@@ -679,6 +1028,114 @@
       }
     }
     return parties.length ? h('div', { classe: 'bloc-lancement' }, parties) : null;
+  }
+
+  // Sous chaque tâche : la pastille de sa fiche, et « Préciser… » qui l'ouvre.
+  function blocFiche(t) {
+    var f = ficheDe(t.tache);
+    if (!f && !peutEcrire()) return null;
+    var n = f ? f.pieces.length : 0;
+    return h('div', { classe: 'bloc-fiche' },
+      f ? h('span', { classe: 'pastille bleu' }, 'Fiche' + (n ? ' · ' + n + (n > 1 ? ' pièces' : ' pièce') : '')) : null,
+      h('button', { classe: 'bouton petit', type: 'button', clic: function () { ouvrirFiche(t); } }, peutEcrire() ? 'Préciser…' : 'Voir la fiche'));
+  }
+
+  function ouvrirFiche(t) {
+    ficheOuverte = t.tache; retraitOuvert = null;
+    aller('taches');
+  }
+
+  function fermerFiche() { ficheOuverte = null; retraitOuvert = null; aller('taches'); }
+
+  // La fiche d'une tâche : le texte pour la session, les pièces jointes, et la ligne de la tâche.
+  function vueFiche(t) {
+    var f = ficheDe(t.tache);
+    var ecrit = peutEcrire();
+    return [
+      h('div', {}, h('button', { classe: 'lien-bouton', type: 'button', clic: fermerFiche }, 'Retour à la liste des tâches')),
+      entete(t.tache, 'Fiche de la tâche · ' + (f ? f.chemin + ', sur la branche principale' : 'pas encore écrite')),
+      h('p', { classe: 'discret' }, 'Une session lancée pour cette tâche lit la fiche et toutes ses pièces jointes à son démarrage, dans le nuage comme sur le PC.' +
+        (dejaLancee(t) ? ' Une session déjà lancée ne voit pas un changement fait après : dis-le-lui dans sa conversation.' : '')),
+      ecrit ? carteTexteFiche(t, f) : carte('Ce que la session doit savoir', '', f && f.texte ? h('p', { classe: 'libre' }, f.texte) : null, 'Aucun texte.'),
+      cartePieces(t, f),
+      ecrit ? carteLigneTache(t) : null
+    ];
+  }
+
+  function carteTexteFiche(t, f) {
+    var cle = 'fiche-texte';
+    var b = brouillonFiche(t);
+    var envoi = !!envois[cle];
+    var change = (f ? f.texte : '') !== b.texte;
+    return h('section', { classe: 'carte' },
+      h('h2', {}, 'Ce que la session doit savoir'),
+      h('div', { classe: 'champ' },
+        h('label', { for: 'fiche-texte' }, 'Tes précisions : le but, ce qui compte, ce qu\'il faut éviter, où trouver le reste'),
+        h('textarea', { id: 'fiche-texte', rows: '8', disabled: envoi, 'sur:input': function (ev) { b.texte = ev.target.value; } }, b.texte)),
+      blocRetour(cle),
+      h('div', { classe: 'rangee' },
+        h('button', { classe: 'bouton plein', type: 'button', disabled: envoi, clic: function () { enregistrerTexteFiche(t); } }, envoi ? 'Envoi…' : 'Enregistrer le texte'),
+        change && f ? h('button', { classe: 'bouton', type: 'button', disabled: envoi, clic: function () { b.texte = f.texte; delete retours[cle]; afficher(); } }, 'Reprendre la version de GitHub') : null),
+      h('p', { classe: 'discret' }, 'S\'écrit directement sur la branche principale. Un fichier trop lourd pour le dépôt peut rester sur ton ordinateur : écris ici où il se trouve, une session ouverte sur le PC pourra le lire.'));
+  }
+
+  function estImage(nom) { return /\.(png|jpe?g|gif|webp)$/i.test(nom); }
+
+  function cartePieces(t, f) {
+    var cle = 'fiche-pieces';
+    var envoi = !!envois[cle];
+    var ecrit = peutEcrire();
+    var pieces = f ? f.pieces : [];
+    var lien = function (p) { return 'https://github.com/' + reglages.proprietaire + '/' + reglages.depot + '/blob/' + BRANCHE_PRINCIPALE + '/' + p.chemin.split('/').map(encodeURIComponent).join('/'); };
+    var lignes = pieces.map(function (p) {
+      var confirme = retraitOuvert === p.chemin;
+      return h('div', { classe: 'ligne piece' + (confirme ? ' alerte' : '') },
+        estImage(p.nom) ? apercu(p) : h('span', { classe: 'apercu fichier', 'aria-hidden': 'true' }, (p.nom.split('.').pop() || '').slice(0, 4).toUpperCase()),
+        h('div', { classe: 'corps' }, h('div', { classe: 'nom' }, p.nom), h('div', { classe: 'detail' }, P.tailleLisible(p.taille))),
+        lienExterne(lien(p), 'Ouvrir sur GitHub'),
+        ecrit && !confirme ? h('button', { classe: 'bouton petit', type: 'button', disabled: envoi, clic: function () { retraitOuvert = p.chemin; delete retours[cle]; afficher(); } }, 'Retirer…') : null,
+        confirme ? h('div', { classe: 'rangee confirmer-retrait' },
+          h('span', {}, 'Retirer « ' + p.nom + ' » de la fiche ?'),
+          h('button', { classe: 'bouton plein petit', type: 'button', disabled: envoi, clic: function () { retirerPiece(t, p); } }, envoi ? 'Retrait…' : 'Oui, retirer'),
+          h('button', { classe: 'bouton petit', type: 'button', disabled: envoi, clic: function () { retraitOuvert = null; afficher(); } }, 'Annuler')) : null);
+    });
+    var choisir = function (id, texte, attributs) {
+      var a = { id: id, type: 'file', classe: 'cache', disabled: envoi, 'sur:change': function (ev) { var l = ev.target.files; ajouterPieces(t, l); ev.target.value = ''; } };
+      Object.keys(attributs).forEach(function (k) { a[k] = attributs[k]; });
+      return h('label', { classe: 'bouton' + (envoi ? ' inactif' : ''), for: id }, texte, h('input', a));
+    };
+    var tactile = window.matchMedia && window.matchMedia('(pointer: coarse)').matches;
+    return h('section', { classe: 'carte' },
+      h('h2', {}, 'Pièces jointes' + (pieces.length ? ' · ' + pieces.length : '')),
+      progression && envoi ? h('div', { classe: 'detail', role: 'status' }, h('span', { classe: 'pastille ambre' }, progression)) : null,
+      blocRetour(cle),
+      lignes.length ? lignes : h('p', { classe: 'vide' }, 'Aucune pièce jointe.'),
+      ecrit ? [
+        h('div', { classe: 'rangee' },
+          choisir('fiche-fichiers', 'Ajouter des fichiers', { multiple: true }),
+          tactile ? choisir('fiche-photo', 'Prendre une photo', { accept: 'image/*', capture: 'environment' }) : null),
+        h('p', { classe: 'discret' }, P.tailleLisible(TAILLE_MAX) + ' au plus par fichier. Les photos sont réduites à ' + COTE_MAX + ' px et converties en JPEG : Claude n\'y perd rien. ' +
+          'La session lit les images, les PDF, le texte, et Word, Excel ou PowerPoint par une commande.')
+      ] : null);
+  }
+
+  function carteLigneTache(t) {
+    var cle = 'fiche-tache';
+    var b = brouillonFiche(t);
+    var envoi = !!envois[cle];
+    var lancee = dejaLancee(t);
+    return h('section', { classe: 'carte' },
+      h('h2', {}, 'La tâche, dans pilotage/taches.md'),
+      h('div', { classe: 'champ' },
+        h('label', { for: 'fiche-nom' }, 'Nom de la tâche'),
+        h('input', { id: 'fiche-nom', type: 'text', value: b.nom, disabled: envoi || lancee, autocomplete: 'off', 'sur:input': function (ev) { b.nom = ev.target.value; } }),
+        h('p', { classe: 'discret' }, lancee ? 'Cette tâche a déjà été lancée : son nom ne change plus, pour garder le lien avec ses sessions dans pilotage/lancements.md.'
+          : 'Tant que la tâche n\'a jamais été lancée, son nom peut changer. Sa fiche suit.')),
+      h('div', { classe: 'champ' },
+        h('label', { for: 'fiche-produit' }, 'Produit (ce que la tâche doit livrer)'),
+        h('input', { id: 'fiche-produit', type: 'text', value: b.produit, disabled: envoi, autocomplete: 'off', 'sur:input': function (ev) { b.produit = ev.target.value; } })),
+      blocRetour(cle),
+      h('div', {}, h('button', { classe: 'bouton plein', type: 'button', disabled: envoi, clic: function () { enregistrerTache(t); } }, envoi ? 'Envoi…' : 'Enregistrer la tâche')));
   }
 
   // La liste déroulante qui change l'état d'une tâche. Le choix s'écrit aussitôt dans pilotage/taches.md.
@@ -882,6 +1339,7 @@
           h('li', {}, 'Une réponse s\'écrit sur la branche où se trouve la question. Une idée et un état de tâche s\'écrivent directement sur la branche principale.'),
           h('li', {}, 'Elle n\'écrase jamais un fichier changé entre-temps : GitHub refuse, et elle te le dit.'),
           h('li', {}, '« Lancer… » sur une tâche démarre le programme GitHub « Lancer une session » du dépôt de pilotage, qui crée la session sur ton abonnement Claude. « Ouvrir dans Claude » l\'ouvre ensuite dans sa propre fenêtre.'),
+          h('li', {}, '« Préciser… » sur une tâche ouvre sa fiche : un texte et des pièces jointes pour la session, dans pilotage/fiches/, sur la branche principale. Le nom de la tâche et son produit s\'y changent aussi.'),
           h('li', {}, 'Les jetons restent dans ce navigateur et ne sont envoyés qu\'à api.github.com.'),
           h('li', {}, 'L\'état d\'une session arrive à chaque fin de tour, pas en direct.'),
           h('li', {}, 'Elle vérifie GitHub toutes les 20 secondes tant que la page est visible, et se met à jour seule quand quelque chose a bougé.'),
@@ -892,6 +1350,11 @@
   function contenuVue() {
     if (vue === 'reglages' || !jetonLecture()) return vueReglages(jetonLecture() ? '' : 'Colle un jeton pour commencer : un jeton d\'écriture, ou un jeton de lecture.');
     if (!donnees) return [entete('Atelier', enCours ? 'Chargement…' : 'Rien à afficher pour l\'instant.')];
+    if (vue === 'taches' && ficheOuverte) {
+      var tf = donnees.taches.filter(function (x) { return x.tache === ficheOuverte; })[0];
+      if (tf) return vueFiche(tf);
+      ficheOuverte = null;
+    }
     if (vue === 'taches') return [entete('Tâches', 'Lu dans pilotage/taches.md, sur la branche principale.' + (peutEcrire() ? ' Un état choisi s\'y écrit aussitôt.' : '')), carteTaches('Par état')];
     if (vue === 'decider') return vueDecider();
     if (vue === 'idees') return vueIdees();
@@ -911,6 +1374,7 @@
 
   function aller(v) {
     if (v !== 'decider') decisionOuverte = null;
+    if (v !== 'taches') { ficheOuverte = null; retraitOuvert = null; }
     retours = {}; fusionOuverte = null; lancementOuvert = null;
     vue = v; afficher();
     var c = document.getElementById('contenu');
@@ -941,7 +1405,7 @@
       var compte = null;
       if (donnees && r[0] === 'decider' && enAttente().length) compte = enAttente().length;
       if (donnees && r[0] === 'fusions' && donnees.fusions.length) compte = donnees.fusions.length;
-      menu.appendChild(h('button', { type: 'button', 'aria-current': vue === r[0] ? 'page' : null, clic: function () { decisionOuverte = null; aller(r[0]); } },
+      menu.appendChild(h('button', { type: 'button', 'aria-current': vue === r[0] ? 'page' : null, clic: function () { decisionOuverte = null; ficheOuverte = null; aller(r[0]); } },
         r[1], compte ? h('span', { classe: 'pastille ambre' }, String(compte)) : null));
     });
     var c = document.getElementById('contenu');

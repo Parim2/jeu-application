@@ -11,6 +11,7 @@ Ce dépôt ne contient que le code de l'application. Les données du projet rest
   - la réponse à une question (une option, une note, ou « garder en réflexion »), dans le fichier de la question, sur la branche où il se trouve ;
   - une idée, à la fin de `pilotage/idees.md`, sur la branche principale ;
   - l'état d'une tâche, dans `pilotage/taches.md`, sur la branche principale ;
+  - la fiche d'une tâche (« Préciser… ») : un texte et des pièces jointes pour la session, dans `pilotage/fiches/`, sur la branche principale. Le produit de la tâche s'y change aussi, et son nom tant qu'elle n'a jamais été lancée ;
   - l'acceptation d'une fusion, après une confirmation à chaque fois, avec la suppression de la branche si la case reste cochée.
 - Avec le même jeton, elle lance une session Claude pour une tâche : « Lancer… », choix du profil (modèle et effort), puis « Lancer la session ». Elle démarre le programme GitHub « Lancer une session » du dépôt de pilotage, qui appelle Claude. Le jeton de Claude reste dans un secret GitHub et ne passe jamais par le navigateur. Quand la session est créée, « Ouvrir dans Claude » l'ouvre dans sa propre fenêtre.
 - Elle n'écrase jamais un fichier changé entre-temps : elle envoie à GitHub l'empreinte de la version lue, et GitHub refuse si le fichier a bougé.
@@ -58,10 +59,11 @@ Aucune installation, aucune étape de construction : GitHub Pages sert les fichi
 | `pilotage/idees.md` (branche principale) | Idées |
 | `pilotage/profils.md` (branche principale) | Les profils proposés par « Lancer… » |
 | `pilotage/lancements.md` (branche principale) | « Ouvrir dans Claude », ou l'échec d'un lancement, sur chaque tâche |
+| `pilotage/fiches/` (branche principale) | La fiche de chaque tâche et ses pièces jointes |
 
 ## La suite prévue
 
-Le détail est dans `CAHIER-DES-CHARGES.md` : préciser une tâche avant de la lancer, les modules et les dispositions, les sessions du PC.
+Le détail est dans `CAHIER-DES-CHARGES.md` : les modules et les dispositions, les sessions du PC.
 
 La reprise après une fusion ne passe pas par l'application : c'est le programme GitHub « Reprendre après une fusion » du dépôt de pilotage. L'application montre la session lancée comme un lancement fait à la main.
 
@@ -73,9 +75,12 @@ La reprise après une fusion ne passe pas par l'application : c'est le programme
 
 - Sur le vrai dépôt, par Lucas : noter une idée (ordinateur et téléphone), changer l'état d'une tâche (téléphone), accepter une fusion, et lancer une session puis l'ouvrir dans Claude (le 15 décembre 2026, profil `sonnet-moyen`).
 
+- La fiche d'une tâche, dans Chromium face à un faux GitHub : le texte, les pièces jointes (envoi, réduction des photos, refus d'un fichier trop lourd, retrait), le renommage en un seul enregistrement, les refus quand la fiche ou la tâche a changé entre-temps. Aussi sur un téléphone simulé et en thème sombre.
+
 - Le lancement d'une session, dans Chromium face à un faux GitHub : le choix du profil, la demande envoyée à GitHub Actions, « Ouvrir dans Claude », un refus de GitHub, un échec écrit par le programme. Aussi sur un téléphone simulé.
 
 ## Ce qui n'a pas été vérifié
 
 - Sur le vrai dépôt : répondre à une question.
+- Sur le vrai dépôt : la fiche d'une tâche (écrire, envoyer une photo, retirer, renommer), et une session qui la lit.
 - Un lancement avec les profils autres que `sonnet-moyen` : ils sont prêts, mais aucun n'a encore servi.

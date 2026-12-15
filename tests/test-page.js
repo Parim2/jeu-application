@@ -27,7 +27,16 @@ function question(titre, etat, options) {
 var TACHES = ['# Tâches', '', '| Tâche | État | Qui | Produit | Preuve |', '|---|---|---|---|---|',
   '| Peindre la porte | a_faire | | La porte | |',
   '| Huiler la charnière | en_cours | Lucas | | |',
-  '| Ranger l\'atelier | fait | | | |', ''].join('\n');
+  '| Ranger l\'atelier | fait | | | |',
+  '| Poser l\'étagère | a_faire | | Une `étagère` | |', ''].join('\n');
+
+// Une image PNG de 1 × 1 pixel, et le début d'un PDF avec des octets qui ne sont pas du texte.
+var PNG = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGP4z8AAAAMBAQDJ/pLvAAAAAElFTkSuQmCC', 'base64');
+var PDF = Buffer.concat([Buffer.from('%PDF-1.4\n%'), Buffer.from([0xE2, 0xE3, 0xCF, 0xD3, 0x00, 0xFF, 0x80]), Buffer.from('\n1 0 obj\n')]);
+
+function fiche(tache, texte, dossier) {
+  return '# Fiche : ' + tache + '\n\n- Tâche : ' + tache + '\n\nÉcrite par Lucas depuis l\'application de pilotage. Ses pièces jointes sont dans le dossier `' + dossier + '/`.\n\n## Précisions de Lucas\n\n' + texte + '\n';
+}
 
 var PROFILS = ['# Profils', '', '| Profil | Modèle | Effort | Usage | Déclencheur | Secret |', '|---|---|---|---|---|---|',
   '| rapide | Petit | moyen | Le simple | trig_01ESSAI | CLAUDE_RAPIDE |',
@@ -46,13 +55,19 @@ var COMMUNS = {
   'pilotage/passations/2026-01-01-debut.md': '# Passation\n\n## Ce qui est fait\n\n- Rien encore\n',
   'pilotage/lecons/LISEZ-MOI.md': '# Leçons\n'
 };
+// Sur la branche principale seulement : une fiche avec une image, et une fiche orpheline dont le nom est celui qu'aurait « Poser l'étagère ».
+var FICHES = {
+  'pilotage/fiches/ranger-l-atelier.md': fiche('Ranger l\'atelier', 'Les outils au mur.\nLa sciure <b>dehors</b>.', 'pilotage/fiches/ranger-l-atelier'),
+  'pilotage/fiches/ranger-l-atelier/mur.png': PNG,
+  'pilotage/fiches/poser-l-etagere.md': fiche('Poser l\'étagère du haut', '(vide)', 'pilotage/fiches/poser-l-etagere')
+};
 
 function copie(o, ajout) { var r = {}; Object.keys(o).forEach(function (k) { r[k] = o[k]; }); Object.keys(ajout || {}).forEach(function (k) { r[k] = ajout[k]; }); return r; }
 
 function nouveauGithub() {
   var g = {
     branches: {
-      main: copie(COMMUNS),
+      main: copie(COMMUNS, FICHES),
       'claude/essai-lore': copie(COMMUNS, {
         'pilotage/decisions-en-attente/2026-01-06-couleur.md': question('<img src=x onerror="window.piege=1"> Quelle couleur ?', 'en_attente', ['Rouge', 'Bleue']),
         'pilotage/etat/claude-essai-lore.json': JSON.stringify({ branche: 'claude/essai-lore', evenement: 'Stop', lieu: 'nuage', date: new Date().toISOString() })
@@ -71,7 +86,10 @@ function nouveauGithub() {
     ],
     appels: [],
     lancements: [],
-    refuserActions: false
+    refuserActions: false,
+    arbres: {},            // empreinte d'un dossier -> la liste de ses fichiers, comme GitHub la rend
+    enAttente: {},         // arbres et enregistrements créés par les appels « Git », pas encore sur une branche
+    bougerAvantBranche: 0  // nombre de fois où la branche principale bouge juste avant d'être avancée
   };
   Object.keys(g.branches).forEach(function (b) { g.tetes[b] = 1; });
   return g;
@@ -84,6 +102,25 @@ function programme(g, corps, resultat, adresse) {
 }
 
 function sha(t) { return crypto.createHash('sha1').update(t).digest('hex'); }
+// Le texte reste du texte ; le reste (images, PDF) est gardé en octets.
+function estTexte(chemin) { return /\.(md|json|txt|yml)$/.test(chemin); }
+function decoder(chemin, b64) { var o = Buffer.from(b64, 'base64'); return estTexte(chemin) ? o.toString('utf8') : o; }
+function taille(c) { return Buffer.isBuffer(c) ? c.length : Buffer.byteLength(c); }
+
+// La liste des fichiers sous un dossier, comme l'appel git/trees de GitHub avec recursive=1. Elle est rangée sous son empreinte.
+function arbre(g, branche, dossier) {
+  var b = g.branches[branche], entrees = {}, signature = [];
+  Object.keys(b).sort().forEach(function (f) {
+    if (f.indexOf(dossier + '/') !== 0) return;
+    var reste = f.slice(dossier.length + 1).split('/');
+    for (var i = 1; i < reste.length; i++) entrees[reste.slice(0, i).join('/')] = { path: reste.slice(0, i).join('/'), type: 'tree', sha: 'd' };
+    entrees[reste.join('/')] = { path: reste.join('/'), type: 'blob', sha: sha(b[f]), size: taille(b[f]) };
+    signature.push(f + ':' + sha(b[f]));
+  });
+  var empreinte = sha('arbre:' + signature.join('|'));
+  g.arbres[empreinte] = Object.keys(entrees).sort().map(function (k) { return entrees[k]; });
+  return empreinte;
+}
 function tete(g, b) { return sha(b + ':' + g.tetes[b]); }
 function avancer(g, b) { g.tetes[b]++; }
 
@@ -92,7 +129,7 @@ function avancer(g, b) { g.tetes[b]++; }
 var CORS = {
   'Access-Control-Allow-Origin': '*',
   'Access-Control-Allow-Headers': 'Authorization, Content-Type, Accept, X-GitHub-Api-Version',
-  'Access-Control-Allow-Methods': 'GET, PUT, POST, DELETE, OPTIONS'
+  'Access-Control-Allow-Methods': 'GET, PUT, POST, PATCH, DELETE, OPTIONS'
 };
 
 function repondre(route, statut, corps, texte) {
@@ -139,6 +176,37 @@ function servir(g, route) {
     return repondre(route, 204, null);
   }
 
+  // Les appels « Git » : lire la tête d'une branche, créer un arbre et un enregistrement, avancer la branche.
+  if ((m = /^\/git\/trees\/([^/]+)$/.exec(reste)) && methode === 'GET') {
+    if (!g.arbres[m[1]]) return repondre(route, 404, { message: 'Not Found' });
+    return repondre(route, 200, { sha: m[1], tree: g.arbres[m[1]], truncated: false });
+  }
+  if (reste === '/git/ref/heads/main' && methode === 'GET') return repondre(route, 200, { ref: 'refs/heads/main', object: { type: 'commit', sha: tete(g, 'main') } });
+  if ((m = /^\/git\/commits\/([^/]+)$/.exec(reste)) && methode === 'GET') {
+    if (m[1] !== tete(g, 'main')) return repondre(route, 404, { message: 'Not Found' });
+    return repondre(route, 200, { sha: m[1], tree: { sha: 'arbre-de-' + m[1] } });
+  }
+  if (reste === '/git/trees' && methode === 'POST') {
+    var idArbre = 'arbre-' + Object.keys(g.enAttente).length;
+    g.enAttente[idArbre] = corps;
+    return repondre(route, 201, { sha: idArbre });
+  }
+  if (reste === '/git/commits' && methode === 'POST') {
+    var idEnr = 'enregistrement-' + Object.keys(g.enAttente).length;
+    g.enAttente[idEnr] = corps;
+    return repondre(route, 201, { sha: idEnr });
+  }
+  if (reste === '/git/refs/heads/main' && methode === 'PATCH') {
+    if (g.bougerAvantBranche > 0) { g.bougerAvantBranche--; avancer(g, 'main'); }
+    var enr = g.enAttente[corps.sha];
+    if (!enr) return repondre(route, 422, { message: 'Object does not exist' });
+    if (corps.force || enr.parents[0] !== tete(g, 'main')) return repondre(route, 422, { message: 'Update is not a fast forward' });
+    if (g.enAttente[enr.tree].base_tree !== 'arbre-de-' + enr.parents[0]) return repondre(route, 422, { message: 'mauvais arbre de base' });
+    g.enAttente[enr.tree].tree.forEach(function (e) { g.branches.main[e.path] = e.content; });
+    avancer(g, 'main');
+    return repondre(route, 200, { ref: 'refs/heads/main', object: { sha: tete(g, 'main') } });
+  }
+
   if ((m = /^\/git\/refs\/heads\/(.+)$/.exec(reste)) && methode === 'DELETE') {
     if (!g.branches[m[1]]) return repondre(route, 422, { message: 'Reference does not exist' });
     delete g.branches[m[1]];
@@ -148,10 +216,14 @@ function servir(g, route) {
   if ((m = /^\/contents\/(.+)$/.exec(reste))) {
     var fichierChemin = m[1];
     if (methode === 'GET') {
-      var b = g.branches[url.searchParams.get('ref')];
+      var ref = url.searchParams.get('ref');
+      var b = g.branches[ref] || (ref === tete(g, 'main') ? g.branches.main : undefined);
       if (!b) return repondre(route, 404, { message: 'No commit found for the ref' });
       if (b[fichierChemin] !== undefined) {
-        if (/raw/.test(entetes.accept || '')) return repondre(route, 200, b[fichierChemin], true);
+        if (/raw/.test(entetes.accept || '')) {
+          if (Buffer.isBuffer(b[fichierChemin])) return route.fulfill({ status: 200, headers: copie(CORS, { 'Content-Type': 'application/octet-stream' }), body: b[fichierChemin] });
+          return repondre(route, 200, b[fichierChemin], true);
+        }
         return repondre(route, 200, { type: 'file', name: path.basename(fichierChemin), path: fichierChemin, sha: sha(b[fichierChemin]), encoding: 'base64',
           content: Buffer.from(b[fichierChemin]).toString('base64').replace(/(.{60})/g, '$1\n'), html_url: 'https://github.com/x/blob/' + fichierChemin });
       }
@@ -160,7 +232,7 @@ function servir(g, route) {
         if (f.indexOf(fichierChemin + '/') !== 0) return;
         var suite = f.slice(fichierChemin.length + 1).split('/');
         var p2 = fichierChemin + '/' + suite[0];
-        enfants[p2] = suite.length === 1 ? { type: 'file', name: suite[0], path: p2, sha: sha(b[f]), html_url: 'https://github.com/x/blob/' + p2 } : { type: 'dir', name: suite[0], path: p2 };
+        enfants[p2] = suite.length === 1 ? { type: 'file', name: suite[0], path: p2, sha: sha(b[f]), html_url: 'https://github.com/x/blob/' + p2 } : { type: 'dir', name: suite[0], path: p2, sha: arbre(g, ref, p2) };
       });
       var liste = Object.keys(enfants).map(function (k) { return enfants[k]; });
       return liste.length ? repondre(route, 200, liste) : repondre(route, 404, { message: 'Not Found' });
@@ -171,9 +243,17 @@ function servir(g, route) {
       var existe = br[fichierChemin] !== undefined;
       if (existe && !corps.sha) return repondre(route, 422, { message: '"sha" wasn\'t supplied.' });
       if (existe && corps.sha !== sha(br[fichierChemin])) return repondre(route, 409, { message: 'does not match' });
-      br[fichierChemin] = Buffer.from(corps.content, 'base64').toString('utf8');
+      br[fichierChemin] = decoder(fichierChemin, corps.content);
       avancer(g, corps.branch);
       return repondre(route, existe ? 200 : 201, { content: { path: fichierChemin, sha: sha(br[fichierChemin]) }, commit: { sha: tete(g, corps.branch) } });
+    }
+    if (methode === 'DELETE') {
+      var bd = g.branches[corps.branch];
+      if (!bd || bd[fichierChemin] === undefined) return repondre(route, 404, { message: 'Not Found' });
+      if (corps.sha !== sha(bd[fichierChemin])) return repondre(route, 409, { message: 'does not match' });
+      delete bd[fichierChemin];
+      avancer(g, corps.branch);
+      return repondre(route, 200, { content: null, commit: { sha: tete(g, corps.branch) } });
     }
   }
   return repondre(route, 404, { message: 'Not Found' });
@@ -221,9 +301,27 @@ async function ouvrir(navigateur, adresse, g, reglages, options) {
   return page;
 }
 
+// Les dimensions d'une image JPEG, lues dans son en-tête.
+function dimensionsJpeg(o) {
+  for (var i = 2; i + 9 < o.length;) {
+    if (o[i] !== 0xFF) return null;
+    var t = o[i + 1];
+    if (t >= 0xC0 && t <= 0xC3) return { largeur: o.readUInt16BE(i + 7), hauteur: o.readUInt16BE(i + 5) };
+    i += 2 + o.readUInt16BE(i + 2);
+  }
+  return null;
+}
+function ecritures(g) { return g.appels.filter(function (a) { return a.methode !== 'GET' && a.methode !== 'OPTIONS'; }); }
+function differences(avant, apres) { var a = avant.split('\n'); return apres.split('\n').filter(function (l, i) { return l !== a[i]; }); }
+
 function menu(page, nom) { return page.locator('.menu-liens button', { hasText: nom }).click(); }
 function compteur(page, nom) { return page.locator('.compteur', { hasText: nom }).locator('.valeur').textContent(); }
-async function capture(page, nom) { if (SORTIE) await page.screenshot({ path: path.join(SORTIE, nom + '.png'), fullPage: true }); }
+// Attend la fin des animations de mise à jour : une capture prise pendant l'une d'elles montre deux écrans mêlés.
+async function capture(page, nom) {
+  if (!SORTIE) return;
+  await page.waitForFunction(function () { return document.getAnimations().every(function (a) { return a.playState !== 'running'; }); });
+  await page.screenshot({ path: path.join(SORTIE, nom + '.png'), fullPage: true });
+}
 
 (async function () {
   var s = await serveur();
@@ -462,6 +560,161 @@ async function capture(page, nom) { if (SORTIE) await page.screenshot({ path: pa
     await capture(page, '11-echec-lancement');
   });
 
+  // ---------- La fiche d'une tâche ----------
+
+  var retourPieces = function () { return page.locator('.carte', { has: page.locator('h2', { hasText: 'Pièces jointes' }) }).locator('.succes, .erreur'); };
+  var DOSSIER = 'pilotage/fiches/poser-l-etagere-2/';
+
+  await essai('une tâche qui a une fiche le montre ; « Préciser… » ouvre son texte et l\'aperçu de son image', async function () {
+    await menu(page, 'Tâches');
+    var rangee = page.locator('.tache', { hasText: 'Ranger l\'atelier' });
+    assert.strictEqual(await rangee.locator('.pastille', { hasText: 'Fiche · 1 pièce' }).count(), 1);
+    assert.strictEqual(await page.locator('.tache', { hasText: 'Poser l\'étagère' }).locator('.pastille', { hasText: 'Fiche' }).count(), 0, 'une fiche orpheline ne s\'attache à aucune tâche');
+    await rangee.getByRole('button', { name: 'Préciser…' }).click();
+    await page.locator('h1', { hasText: 'Ranger l\'atelier' }).waitFor();
+    assert.strictEqual(await page.getByLabel(/Tes précisions/).inputValue(), 'Les outils au mur.\nLa sciure <b>dehors</b>.');
+    await page.waitForFunction(function () { var i = document.querySelector('img.apercu'); return i && i.complete && i.naturalWidth === 1; });
+    assert.match(await page.locator('img.apercu').getAttribute('src'), /^blob:/);
+    assert.ok(await page.getByLabel('Nom de la tâche').isDisabled(), 'une tâche déjà lancée ne se renomme pas');
+    await page.waitForSelector('text=Une session déjà lancée ne voit pas');
+    assert.strictEqual(await page.locator('#fiche-photo').count(), 0, 'pas de bouton photo sur un ordinateur');
+    await capture(page, '13-fiche-existante');
+  });
+
+  await essai('le produit d\'une tâche déjà lancée se change, dans sa seule cellule', async function () {
+    var avant = g.branches.main['pilotage/taches.md'];
+    assert.strictEqual(await page.getByLabel(/^Produit/).inputValue(), '', 'la cellule vide reste vide');
+    await page.getByLabel(/^Produit/).fill('Un atelier `rangé`');
+    await page.getByRole('button', { name: 'Enregistrer la tâche' }).click();
+    await page.waitForSelector('.succes:has-text("Le produit est enregistré")');
+    assert.deepStrictEqual(differences(avant, g.branches.main['pilotage/taches.md']), ['| Ranger l\'atelier | fait | | Un atelier `rangé` | |']);
+  });
+
+  await essai('écrire la fiche d\'une tâche crée pilotage/fiches/<nom>.md sur la branche principale, sans prendre le nom d\'une autre fiche', async function () {
+    await page.getByRole('button', { name: 'Retour à la liste des tâches' }).click();
+    await page.locator('.tache', { hasText: 'Poser l\'étagère' }).getByRole('button', { name: 'Préciser…' }).click();
+    await page.waitForSelector('text=pas encore écrite');
+    await page.getByLabel(/Tes précisions/).fill('Elle doit tenir 20 kg.\n# pas un titre');
+    await page.getByRole('button', { name: 'Enregistrer le texte' }).click();
+    await page.waitForSelector('.succes:has-text("Fiche enregistrée")');
+    assert.strictEqual(g.branches.main[DOSSIER.slice(0, -1) + '.md'], fiche('Poser l\'étagère', 'Elle doit tenir 20 kg.\n\\# pas un titre', 'pilotage/fiches/poser-l-etagere-2'));
+    assert.ok(g.branches.main['pilotage/fiches/poser-l-etagere.md'].indexOf('du haut') > 0, 'l\'autre fiche est intacte');
+    var put = ecritures(g).pop();
+    assert.strictEqual(put.corps.branch, 'main');
+    assert.strictEqual(put.jeton, 'Bearer ECRITURE');
+    assert.match(put.corps.message, /Nouvelle fiche pour la tâche « Poser l'étagère »/);
+    await page.waitForSelector('text=pilotage/fiches/poser-l-etagere-2.md, sur la branche principale');
+  });
+
+  await essai('des fichiers de l\'ordinateur s\'ajoutent dans le dossier de la fiche, octet pour octet ; un fichier trop lourd est refusé', async function () {
+    var n = ecritures(g).length;
+    await page.locator('#fiche-fichiers').setInputFiles([
+      { name: 'Mur du fond.PNG', mimeType: 'image/png', buffer: PNG },
+      { name: 'Plan.pdf', mimeType: 'application/pdf', buffer: PDF },
+      { name: 'Plan.pdf', mimeType: 'application/pdf', buffer: PDF },
+      { name: 'Vidéo.mp4', mimeType: 'video/mp4', buffer: Buffer.alloc(6 * 1024 * 1024, 1) }
+    ]);
+    await retourPieces().waitFor();
+    var texte = await retourPieces().textContent();
+    assert.match(texte, /^Ajoutées sur la branche principale : mur-du-fond\.png, plan\.pdf, plan-2\.pdf\./);
+    assert.match(texte, /« Vidéo\.mp4 » pèse 6,0 Mo : la limite est de 5,0 Mo par pièce jointe\. Garde-le sur ton ordinateur/);
+    assert.ok(PNG.equals(g.branches.main[DOSSIER + 'mur-du-fond.png']));
+    assert.ok(PDF.equals(g.branches.main[DOSSIER + 'plan.pdf']));
+    assert.ok(PDF.equals(g.branches.main[DOSSIER + 'plan-2.pdf']));
+    assert.strictEqual(Object.keys(g.branches.main).filter(function (f) { return /mp4$/.test(f); }).length, 0);
+    var envoyes = ecritures(g).slice(n);
+    assert.strictEqual(envoyes.length, 3);
+    assert.ok(envoyes.every(function (a) { return a.methode === 'PUT' && a.corps.branch === 'main' && !a.corps.sha; }));
+    await page.waitForSelector('h2:has-text("Pièces jointes · 3")');
+  });
+
+  await essai('une grande photo est réduite à 2 576 px en JPEG ; un format que le navigateur ne sait pas ouvrir part tel quel', async function () {
+    var b64 = await page.evaluate(function () {
+      var c = document.createElement('canvas'); c.width = 4000; c.height = 3000;
+      var x = c.getContext('2d'); x.fillStyle = '#c33'; x.fillRect(0, 0, 4000, 3000); x.fillStyle = '#fff'; x.fillRect(200, 200, 900, 700);
+      return c.toDataURL('image/jpeg', 0.95).split(',')[1];
+    });
+    await page.locator('#fiche-fichiers').setInputFiles([
+      { name: 'IMG_2041.jpeg', mimeType: 'image/jpeg', buffer: Buffer.from(b64, 'base64') },
+      { name: 'IMG_2042.HEIC', mimeType: 'image/heic', buffer: Buffer.from('pas vraiment une image') }
+    ]);
+    await page.waitForSelector('.succes:has-text("img-2041.jpg")');
+    var texte = await retourPieces().textContent();
+    assert.match(texte, /img-2041\.jpg \(réduite à 2576 × 1932 px, en JPEG\)/);
+    assert.match(texte, /img-2042\.heic \(envoyée telle quelle/);
+    assert.deepStrictEqual(dimensionsJpeg(g.branches.main[DOSSIER + 'img-2041.jpg']), { largeur: 2576, hauteur: 1932 });
+    assert.strictEqual(g.branches.main[DOSSIER + 'img-2042.heic'].toString(), 'pas vraiment une image');
+    await page.waitForFunction(function () { return [].some.call(document.querySelectorAll('img.apercu'), function (i) { return i.naturalWidth === 2576; }); });
+    await capture(page, '15-fiche-pieces');
+  });
+
+  await essai('retirer une pièce jointe demande une confirmation, puis la supprime de la branche principale', async function () {
+    await page.locator('.ligne.piece', { hasText: 'plan-2.pdf' }).getByRole('button', { name: 'Retirer…' }).click();
+    await page.waitForSelector('text=Retirer « plan-2.pdf » de la fiche ?');
+    await capture(page, '16-retirer');
+    var n = ecritures(g).length;
+    await page.locator('.confirmer-retrait').getByRole('button', { name: 'Annuler' }).click();
+    assert.strictEqual(ecritures(g).length, n, 'Annuler n\'écrit rien');
+    await page.locator('.ligne.piece', { hasText: 'plan-2.pdf' }).getByRole('button', { name: 'Retirer…' }).click();
+    await page.getByRole('button', { name: 'Oui, retirer' }).click();
+    await page.waitForSelector('.succes:has-text("« plan-2.pdf » est retirée")');
+    var del = ecritures(g).slice(n);
+    assert.strictEqual(del.length, 1);
+    assert.strictEqual(del[0].methode, 'DELETE');
+    assert.strictEqual(del[0].chemin, '/repos/Parim2/jeu-conception-pilotage/contents/' + DOSSIER + 'plan-2.pdf');
+    assert.strictEqual(del[0].corps.sha, sha(PDF));
+    assert.strictEqual(del[0].corps.branch, 'main');
+    assert.strictEqual(g.branches.main[DOSSIER + 'plan-2.pdf'], undefined);
+    assert.ok(g.branches.main[DOSSIER + 'plan.pdf'], 'l\'autre PDF reste');
+    await page.waitForSelector('h2:has-text("Pièces jointes · 4")');
+  });
+
+  await essai('renommer une tâche jamais lancée change sa ligne et la ligne « Tâche » de sa fiche, en un seul enregistrement', async function () {
+    g.bougerAvantBranche = 1; // la branche principale bouge pendant l'enregistrement : l'application recommence une fois
+    var avant = g.branches.main['pilotage/taches.md'];
+    var n = ecritures(g).length;
+    assert.strictEqual(await page.getByLabel(/^Produit/).inputValue(), 'Une `étagère`');
+    await page.getByLabel('Nom de la tâche').fill('Poser l\'étagère en chêne');
+    await page.getByLabel(/^Produit/).fill('Une `étagère` en chêne');
+    await page.getByRole('button', { name: 'Enregistrer la tâche' }).click();
+    await page.waitForSelector('.succes:has-text("sa fiche a suivi")');
+    assert.deepStrictEqual(differences(avant, g.branches.main['pilotage/taches.md']), ['| Poser l\'étagère en chêne | a_faire | | Une `étagère` en chêne | |']);
+    assert.strictEqual(g.branches.main[DOSSIER.slice(0, -1) + '.md'], fiche('Poser l\'étagère en chêne', 'Elle doit tenir 20 kg.\n\\# pas un titre', 'pilotage/fiches/poser-l-etagere-2'));
+    var faits = ecritures(g).slice(n).map(function (a) { return a.methode + ' ' + a.chemin.replace('/repos/Parim2/jeu-conception-pilotage', ''); });
+    assert.deepStrictEqual(faits, ['POST /git/trees', 'POST /git/commits', 'PATCH /git/refs/heads/main', 'POST /git/trees', 'POST /git/commits', 'PATCH /git/refs/heads/main']);
+    assert.strictEqual(ecritures(g).pop().corps.force, false);
+    await page.locator('h1', { hasText: 'Poser l\'étagère en chêne' }).waitFor();
+    await page.waitForSelector('h2:has-text("Pièces jointes · 4")');
+    await page.getByRole('button', { name: 'Retour à la liste des tâches' }).click();
+    assert.strictEqual(await page.locator('.tache', { hasText: 'Poser l\'étagère en chêne' }).locator('.pastille', { hasText: 'Fiche · 4 pièces' }).count(), 1);
+  });
+
+  await essai('un nom déjà pris par une autre tâche est refusé, sans rien écrire', async function () {
+    await page.locator('.tache', { hasText: 'Poser l\'étagère en chêne' }).getByRole('button', { name: 'Préciser…' }).click();
+    var avant = g.branches.main['pilotage/taches.md'];
+    var n = ecritures(g).length;
+    await page.getByLabel('Nom de la tâche').fill('Peindre la porte');
+    await page.getByRole('button', { name: 'Enregistrer la tâche' }).click();
+    await page.waitForSelector('.erreur:has-text("Une autre tâche s\'appelle déjà « Peindre la porte »")');
+    assert.strictEqual(g.branches.main['pilotage/taches.md'], avant);
+    assert.strictEqual(ecritures(g).slice(n).filter(function (a) { return a.methode === 'PATCH'; }).length, 0);
+    await page.getByLabel('Nom de la tâche').fill('Poser l\'étagère en chêne');
+  });
+
+  await essai('une fiche changée sur GitHub depuis l\'affichage n\'est pas écrasée, et le texte tapé est gardé', async function () {
+    var chemin = DOSSIER.slice(0, -1) + '.md';
+    g.branches.main[chemin] = g.branches.main[chemin].replace('20 kg', '30 kg'); // sans avancer la tête : l'application ne le voit pas
+    await page.getByLabel(/Tes précisions/).fill('Mon nouveau texte');
+    await page.getByRole('button', { name: 'Enregistrer le texte' }).click();
+    await page.waitForSelector('.erreur:has-text("La fiche a changé sur GitHub")');
+    assert.ok(g.branches.main[chemin].indexOf('30 kg') > 0);
+    assert.strictEqual(await page.getByLabel(/Tes précisions/).inputValue(), 'Mon nouveau texte');
+    avancer(g, 'main');
+    await page.getByRole('button', { name: 'Actualiser' }).click();
+    await page.getByRole('button', { name: 'Reprendre la version de GitHub' }).click();
+    assert.match(await page.getByLabel(/Tes précisions/).inputValue(), /30 kg/);
+  });
+
   await essai('aucune erreur dans la console de la page', async function () {
     assert.deepStrictEqual(page.erreurs, []);
   });
@@ -473,6 +726,13 @@ async function capture(page, nom) { if (SORTIE) await page.screenshot({ path: pa
     assert.strictEqual(await p.locator('select').count(), 0);
     assert.strictEqual(await p.getByRole('button', { name: 'Lancer…' }).count(), 0);
     assert.strictEqual(await p.getByRole('link', { name: 'Ouvrir dans Claude' }).count(), 1, 'ouvrir une session reste possible en lecture');
+    assert.strictEqual(await p.getByRole('button', { name: 'Préciser…' }).count(), 0);
+    await p.locator('.tache', { hasText: 'Ranger l\'atelier' }).getByRole('button', { name: 'Voir la fiche' }).click();
+    await p.waitForSelector('text=Les outils au mur.');
+    assert.strictEqual(await p.locator('textarea, input[type=file], input[type=text]').count(), 0);
+    assert.strictEqual(await p.getByRole('button', { name: 'Retirer…' }).count(), 0);
+    await p.waitForFunction(function () { var i = document.querySelector('img.apercu'); return i && i.naturalWidth === 1; });
+    assert.ok(g2.appels.filter(function (a) { return /mur\.png$/.test(a.chemin); }).every(function (a) { return a.jeton === 'Bearer LECTURE'; }));
     await menu(p, 'Fusions');
     assert.strictEqual(await p.getByRole('button', { name: 'Accepter…' }).count(), 0);
     await menu(p, 'À décider');
@@ -511,6 +771,44 @@ async function capture(page, nom) { if (SORTIE) await page.screenshot({ path: pa
     assert.ok(await p.evaluate(function () { return document.documentElement.scrollWidth; }) <= tel.viewport.width, 'le choix du profil tient dans l\'écran');
     await capture(p, '12-telephone-lancer');
     assert.ok(await p.evaluate(function () { return document.documentElement.scrollWidth; }) <= tel.viewport.width);
+    await p.context().close();
+  });
+
+  await essai('sur un téléphone, la fiche tient dans l\'écran et une photo prise s\'ajoute', async function () {
+    var g5 = nouveauGithub();
+    var tel = require('playwright').devices['iPhone 13'];
+    var p = await ouvrir(navigateur, adresse, g5, DEUX, tel);
+    await menu(p, 'Tâches');
+    await p.locator('.tache', { hasText: 'Ranger l\'atelier' }).getByRole('button', { name: 'Préciser…' }).click();
+    var photo = p.locator('#fiche-photo');
+    assert.strictEqual(await photo.getAttribute('capture'), 'environment');
+    assert.strictEqual(await photo.getAttribute('accept'), 'image/*');
+    await p.waitForFunction(function () { var i = document.querySelector('img.apercu'); return i && i.naturalWidth === 1; });
+    assert.ok(await p.evaluate(function () { return document.documentElement.scrollWidth; }) <= tel.viewport.width, 'pas de défilement horizontal');
+    await capture(p, '17-telephone-fiche');
+    await photo.setInputFiles({ name: 'image.jpg', mimeType: 'image/jpeg', buffer: Buffer.from(await p.evaluate(function () {
+      var c = document.createElement('canvas'); c.width = 3024; c.height = 4032; c.getContext('2d').fillRect(0, 0, 10, 10);
+      return c.toDataURL('image/jpeg', 0.8).split(',')[1];
+    }), 'base64') });
+    await p.waitForSelector('.succes:has-text("image.jpg (réduite à 1932 × 2576 px, en JPEG)")');
+    assert.deepStrictEqual(dimensionsJpeg(g5.branches.main['pilotage/fiches/ranger-l-atelier/image.jpg']), { largeur: 1932, hauteur: 2576 });
+    await p.locator('.ligne.piece', { hasText: 'mur.png' }).getByRole('button', { name: 'Retirer…' }).click();
+    assert.ok(await p.evaluate(function () { return document.documentElement.scrollWidth; }) <= tel.viewport.width, 'la confirmation du retrait tient dans l\'écran');
+    await capture(p, '18-telephone-retirer');
+    assert.deepStrictEqual(p.erreurs, []);
+    await p.context().close();
+  });
+
+  await essai('en thème sombre, la fiche se lit', async function () {
+    var g6 = nouveauGithub();
+    var p = await ouvrir(navigateur, adresse, g6, { jetonEcriture: 'ECRITURE', theme: 'sombre' });
+    assert.strictEqual(await p.evaluate(function () { return document.documentElement.getAttribute('data-theme'); }), 'sombre');
+    await menu(p, 'Tâches');
+    await capture(p, '19-sombre-taches');
+    await p.locator('.tache', { hasText: 'Ranger l\'atelier' }).getByRole('button', { name: 'Préciser…' }).click();
+    await p.waitForFunction(function () { var i = document.querySelector('img.apercu'); return i && i.naturalWidth === 1; });
+    await capture(p, '20-sombre-fiche');
+    assert.deepStrictEqual(p.erreurs, []);
     await p.context().close();
   });
 
