@@ -131,7 +131,7 @@ Pas vérifié :
 
 - Les minutes gratuites de GitHub Actions et ce qui se passe une fois épuisées (documentation de GitHub non joignable depuis la session).
 - Que Haiku propose un réglage d'effort. Que Fable ne demande pas de crédits d'usage payants sur l'abonnement de Lucas.
-- Les sept autres profils : ils n'ont pas encore de tâche planifiée.
+- Un lancement avec les sept autres profils. Leurs tâches planifiées, secrets et déclencheurs sont en place depuis le 15 décembre 2026, et les huit profils s'affichent prêts dans l'application. Le premier lancement de chacun confirmera son jeton.
 
 ### 3. La reprise après une fusion
 
