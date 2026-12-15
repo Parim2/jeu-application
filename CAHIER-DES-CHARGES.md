@@ -208,16 +208,22 @@ Demandé par Lucas le 15 décembre 2026. Une tâche au nom trop vague, lancée t
 
 Ce qui est sûr, d'après la documentation de la partie 2 : l'appel qui crée la session n'accepte que du texte (le champ `text`, 65 536 caractères au plus). Une image ou un fichier ne peut pas partir avec le lancement. Il doit être dans le dépôt de pilotage, que la session clone et lit. Claude sait lire une image du dépôt.
 
-À décider avec Lucas :
+Décision de Lucas du 15 décembre 2026 : **une fiche par tâche dans le dépôt de pilotage**.
 
-- Où vivent les précisions :
-  - **Une fiche par tâche dans le dépôt de pilotage** *(recommandé)* : le texte dans un fichier de `pilotage/fiches/`, et les pièces jointes dans un dossier à côté. Le `CLAUDE.md` du dépôt dit de lire la fiche avant de travailler. La fiche sert au lancement à la main comme à la reprise, et reste pour les sessions suivantes. Rien à recoller dans les tâches planifiées.
-  - Un texte tapé au moment du lancement, envoyé avec lui. C'est plus simple, mais sans image ni fichier, et ce n'est gardé nulle part.
-  - Les deux : la fiche, et un mot pour ce lancement-là.
+- Dans l'application, « Préciser… » sur une tâche ouvre sa fiche : du texte, et des pièces jointes (fichiers depuis l'ordinateur, photo depuis le téléphone). Lucas peut la compléter quand il veut.
+- Le texte va dans un fichier de `pilotage/fiches/`, et les pièces jointes dans un dossier à côté.
+- Le `CLAUDE.md` du dépôt de pilotage, dans « Avant de travailler », dit de lire la fiche de la tâche et toutes ses pièces jointes. La consigne des tâches planifiées ne change pas : elle fait déjà lire `CLAUDE.md`. Rien à recoller.
+- La fiche sert au lancement à la main, à la reprise après une fusion et aux sessions ouvertes sur le PC. Elle reste pour les sessions suivantes de la même tâche.
+- Une session lit la fiche quand elle démarre. Si la fiche change pendant qu'elle tourne, il faut le lui dire dans la conversation.
+
+Écartés : un texte tapé au moment du lancement (sans image ni fichier, gardé nulle part), et les deux à la fois.
+
+Encore à décider avec Lucas, au début de la session de construction :
+
 - Sur quelle branche s'écrit la fiche : directement sur `main`, comme l'état d'une tâche *(recommandé, c'est une exception réservée à Lucas à ajouter aux règles)*, ou par une demande de fusion.
 - Modifier aussi la ligne de la tâche : son nom et son « Produit ». Renommer une tâche coupe son lien avec ses lancements passés, et la fiche doit suivre.
 - La taille maximale d'une pièce jointe. Git garde toutes les versions d'un fichier pour toujours : de grosses images alourdissent le dépôt. La limite d'envoi de GitHub est à vérifier.
-- Sur le téléphone : joindre une photo prise sur le moment.
+- Les formats lus par la session : le texte, les images et les PDF sont lus par Claude. Word, Excel et les autres formats sont à vérifier.
 
 ### 5. Les modules et les dispositions
 
